@@ -1,0 +1,20 @@
+{
+  "name": "pulse-music",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Akilan Music World full-stack song search, lyrics, and personal library server",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0"
+  }
+}

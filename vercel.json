@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "server/**"
+    }
+  },
+  "routes": [
+    {
+      "src": "^/(?:server|node_modules|\\.git|\\.vscode|\\.vercel|\\.env(?:[./]|$)|package(?:-lock)?\\.json|vercel\\.json|README\\.md)(?:/|$)",
+      "dest": "/api/index.js"
+    },
+    {
+      "src": "\\.(?:db|db-wal|db-shm|sqlite3?|log)$",
+      "dest": "/api/index.js"
+    },
+    {
+      "src": "/api(?:/(.*))?",
+      "dest": "/api/index.js"
+    },
+    {
+      "src": "/sw\\.js",
+      "headers": {
+        "Cache-Control": "no-cache"
+      },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    }
+  ]
+}

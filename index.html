@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#F45D43">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Akilan Music">
+    <meta name="author" content="Akilan">
+    <meta name="description" content="Akilan Music World — mobile-first Tamil song search, YouTube embeds, Audius full tracks, synced lyrics, lyric cards, and offline local audio.">
+    <title>Akilan Music World</title>
+    <link rel="icon" href="./assets/icons/icon-192.png" type="image/png">
+    <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="stylesheet" href="./css/styles.css">
+  </head>
+  <body>
+    <div class="app-shell" id="app-shell">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button menu-toggle-btn" id="sidebar-toggle-btn" type="button" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16"></path>
+            </svg>
+          </button>
+          <a class="brand" id="brand-home-link" href="./index.html" aria-label="Akilan Music World home">
+            <span class="brand-mark" aria-hidden="true">
+              <img src="./assets/icons/icon-192.png" alt="" width="32" height="32">
+            </span>
+            <span class="brand-wordmark">Akilan <span class="brand-light">Music World</span></span>
+          </a>
+        </div>
+
+        <div class="search-shell">
+          <form class="search-form" id="global-search-form" role="search" autocomplete="off">
+            <label class="sr-only" for="global-search-input">Search songs, artists, albums, or paste a YouTube link</label>
+            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.8-3.8"></path>
+            </svg>
+            <input
+              id="global-search-input"
+              name="q"
+              type="search"
+              placeholder="Search Tamil songs, artists, or YouTube link"
+              aria-autocomplete="list"
+              aria-controls="search-dropdown"
+              aria-expanded="false"
+              autocomplete="off">
+            <button class="button button-primary search-submit-btn" type="submit">Search</button>
+          </form>
+          <div class="search-dropdown" id="search-dropdown" role="listbox" hidden></div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="button button-install header-install-btn" id="header-install-btn" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+            </svg>
+            <span class="install-btn-label">Install</span>
+          </button>
+          <button class="icon-button settings-button" id="open-settings-btn" type="button" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 .92 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51.92z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Desktop Collapsible Left Sidebar -->
+      <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+        <nav class="sidebar-nav">
+          <button class="sidebar-link is-active" type="button" data-nav-view="home" title="Home">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"></path></svg>
+            <span class="sidebar-label">Home</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="explore" title="Explore">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m15.5 8.5-2.2 5-5 2.2 2.2-5z"></path></svg>
+            <span class="sidebar-label">Explore</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="search" title="Search">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg>
+            <span class="sidebar-label">Search</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="history" title="History">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3.5 2"></path></svg>
+            <span class="sidebar-label">History</span>
+          </button>
+
+          <div class="sidebar-divider" aria-hidden="true"></div>
+          <p class="sidebar-section-title">LIBRARY</p>
+
+          <button class="sidebar-link" type="button" data-nav-view="library" data-nav-library-tab="likes" title="Likes">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7 11l4.2-6.8a1.6 1.6 0 0 1 2.9.9L13.5 10h5.3a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H7"></path></svg>
+            <span class="sidebar-label">Likes</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="library" data-nav-library-tab="watch-later" title="Listen Later">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+            <span class="sidebar-label">Listen Later</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="library" data-nav-library-tab="playlists" title="Playlists">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h8M18 11v7M15 15h6"></path></svg>
+            <span class="sidebar-label">Playlists</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="library" data-nav-library-tab="artists" title="Followed Artists">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.5" cy="8.5" r="3.5"></circle><path d="M3 19.5c0-3 2.9-5 6.5-5s6.5 2 6.5 5"></path><circle cx="17.5" cy="9.5" r="2.3"></circle><path d="M16 14.5c2.7.2 5 1.8 5 4.5"></path></svg>
+            <span class="sidebar-label">Followed Artists</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="library" data-nav-library-tab="music" title="My Music">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+            <span class="sidebar-label">My Music</span>
+          </button>
+        </nav>
+        <p class="sidebar-credit">Akilan Music World • Developed by Akilan</p>
+      </aside>
+
+      <!-- Main Dynamic View Container -->
+      <main class="main-area" id="main-content" tabindex="-1"></main>
+      <p class="mobile-credit">Akilan Music World • Developed by Akilan</p>
+
+      <!-- Floating Coral-Accented Mini-Player -->
+      <footer class="mini-player" aria-label="Mini player">
+        <div class="mini-progress-bar">
+          <span class="mini-time" id="mini-current-time">0:00</span>
+          <label class="sr-only" for="mini-timeline">Playback position</label>
+          <input id="mini-timeline" type="range" min="0" max="1000" value="0">
+          <span class="mini-time" id="mini-duration-time">0:00</span>
+        </div>
+
+        <button class="mini-track" id="mini-open-player" type="button" aria-label="Open Now Playing">
+          <span class="art-placeholder mini-art" id="mini-art" aria-hidden="true"><span class="art-fallback-note">♫</span></span>
+          <span class="mini-track-meta">
+            <span class="mini-title" id="mini-title">Nothing playing yet</span>
+            <span class="mini-artist" id="mini-artist">Pick a track to start listening</span>
+          </span>
+        </button>
+
+        <div class="mini-controls">
+          <button class="icon-button mini-prev" id="mini-prev-btn" type="button" aria-label="Previous track" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="2.5" height="14" rx="1"></rect><polygon points="19,5 9,12 19,19"></polygon></svg>
+          </button>
+          <button class="play-button mini-play-btn" id="mini-play-btn" type="button" aria-label="Play" disabled></button>
+          <button class="icon-button mini-next" id="mini-next-btn" type="button" aria-label="Next track" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="16.5" y="5" width="2.5" height="14" rx="1"></rect><polygon points="5,5 15,12 5,19"></polygon></svg>
+          </button>
+        </div>
+
+        <div class="mini-right">
+          <button class="icon-button mini-mute-btn" id="mini-mute-btn" type="button" aria-label="Mute"></button>
+          <button class="icon-button mini-expand-btn" id="mini-expand-btn" type="button" aria-label="Expand Now Playing">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"></path></svg>
+          </button>
+        </div>
+      </footer>
+
+      <!-- Mobile Sticky Bottom Navigation (4 crisp tabs) -->
+      <nav class="bottom-nav" aria-label="Mobile navigation">
+        <button class="bottom-nav-btn is-active" type="button" data-nav-view="home">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"></path></svg>
+          <span>Home</span>
+        </button>
+        <button class="bottom-nav-btn" type="button" data-nav-view="search">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg>
+          <span>Search</span>
+        </button>
+        <button class="bottom-nav-btn" type="button" data-nav-view="history">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3.5 2"></path></svg>
+          <span>History</span>
+        </button>
+        <button class="bottom-nav-btn" type="button" data-nav-view="library">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6v12M9 4v16M14 8l6 2v8l-6-2z"></path></svg>
+          <span>Library</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Split-Panel Coral & White Now Playing Modal -->
+    <div class="modal-backdrop np-backdrop" id="now-playing-modal" hidden>
+      <section class="now-playing-dialog" role="dialog" aria-modal="true" aria-labelledby="np-title">
+        <!-- Top Coral Header (shared across all 3 tabs) -->
+        <div class="np-header">
+          <button class="icon-button np-header-icon" id="np-close-btn" type="button" aria-label="Minimize Now Playing">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+
+          <div class="np-tabs" role="tablist" aria-label="Now Playing views">
+            <button class="np-tab is-active" type="button" role="tab" data-np-tab="player" aria-selected="true">Player</button>
+            <button class="np-tab" type="button" role="tab" data-np-tab="queue" aria-selected="false">Up Next</button>
+            <button class="np-tab" type="button" role="tab" data-np-tab="lyrics" aria-selected="false">Lyrics</button>
+          </div>
+
+          <div class="np-header-actions">
+            <button class="icon-button np-header-icon np-header-like" id="np-like-btn" type="button" aria-label="Like" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7 11l4.2-6.8a1.6 1.6 0 0 1 2.9.9L13.5 10h5.3a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H7"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="np-body">
+          <!-- Tab 1: Signature Split Coral + White Player -->
+          <div class="np-pane np-pane-split" id="np-pane-player" role="tabpanel">
+            <div class="np-coral-panel">
+              <div class="np-track-info">
+                <h2 id="np-title">Nothing playing yet</h2>
+                <p id="np-artist">Pick a track to start listening</p>
+                <p class="playback-status" id="np-status" role="status" aria-live="polite"></p>
+              </div>
+
+              <div class="np-media-stage">
+                <div class="art-placeholder np-album-art" id="np-album-art" aria-hidden="true"><span class="art-fallback-note">♫</span></div>
+                <div class="youtube-player-wrap" id="youtube-player-wrap" hidden>
+                  <div class="youtube-iframe-host" id="youtube-iframe-host"></div>
+                  <div class="youtube-error-panel" id="youtube-error-panel" hidden>
+                    <p class="youtube-error-text" id="youtube-error-text">This video can’t be embedded in external apps.</p>
+                    <a class="button button-primary youtube-open-link" id="youtube-open-link" href="https://www.youtube.com" target="_blank" rel="noopener noreferrer">Open on YouTube <span aria-hidden="true">↗</span></a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="np-transport">
+                <button class="icon-button np-skip-btn" id="np-prev-btn" type="button" aria-label="Previous track" disabled>
+                  <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="3" height="16" rx="1.2"></rect><polygon points="20,4 8,12 20,20"></polygon></svg>
+                </button>
+                <button class="play-button np-play-btn" id="np-play-btn" type="button" aria-label="Play" disabled></button>
+                <button class="icon-button np-skip-btn" id="np-next-btn" type="button" aria-label="Next track" disabled>
+                  <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><rect x="17" y="4" width="3" height="16" rx="1.2"></rect><polygon points="4,4 16,12 4,20"></polygon></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Crisp White Full-Width Timeline Strip -->
+            <div class="np-timeline-strip">
+              <span class="strip-time" id="np-current-time">0:00</span>
+              <label class="sr-only" for="np-timeline">Track position</label>
+              <input id="np-timeline" type="range" min="0" max="1000" value="0">
+              <span class="strip-time" id="np-duration-time">0:00</span>
+            </div>
+
+            <!-- Bottom White Control Panel -->
+            <div class="np-white-panel">
+              <div class="np-volume-row">
+                <button class="icon-button np-mute-btn" id="np-mute-btn" type="button" aria-label="Mute"></button>
+                <label class="sr-only" for="np-volume-slider">Volume</label>
+                <input id="np-volume-slider" type="range" min="0" max="100" value="100">
+                <span class="np-volume-readout" id="np-volume-readout">100</span>
+              </div>
+
+              <div class="np-crimson-row">
+                <button class="icon-button np-crimson-icon" id="np-shuffle-btn" type="button" aria-label="Shuffle" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
+                </button>
+
+                <button class="np-queue-fab" id="np-open-queue-btn" type="button" aria-label="Open Up Next queue" title="Up Next Queue">
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h14M3 12h14M3 18h10M18 16l4 2.5L18 21z"></path></svg>
+                </button>
+
+                <button class="icon-button np-crimson-icon repeat-btn" id="np-repeat-btn" type="button" aria-label="Repeat mode">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14m-14 16-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+                  <span class="repeat-badge" id="np-repeat-badge"></span>
+                </button>
+              </div>
+
+              <div class="np-action-bar">
+                <button class="pill-action" id="np-later-btn" type="button" aria-pressed="false" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+                  <span>Later</span>
+                </button>
+                <button class="pill-action" id="np-playlist-btn" type="button" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h8M18 11v7M15 15h6"></path></svg>
+                  <span>Save</span>
+                </button>
+                <button class="pill-action" id="np-follow-btn" type="button" disabled>Follow</button>
+                <button class="pill-action" id="np-dislike-btn" type="button" aria-pressed="false" aria-label="Dislike" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1zM17 13l-4.2 6.8a1.6 1.6 0 0 1-2.9-.9l.6-4.9H5.2a2 2 0 0 1-1.9-2.5l1.4-5.5A2 2 0 0 1 6.6 4H17"></path></svg>
+                </button>
+              </div>
+
+              <div class="np-extras">
+                <label class="tool-pill" for="np-speed-select">
+                  <span>Speed</span>
+                  <select id="np-speed-select" aria-label="Playback speed">
+                    <option value="0.75">0.75x</option>
+                    <option value="1" selected>1x</option>
+                    <option value="1.25">1.25x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="2">2x</option>
+                  </select>
+                </label>
+
+                <label class="tool-pill" for="np-sleep-select">
+                  <span>Sleep</span>
+                  <select id="np-sleep-select" aria-label="Sleep timer">
+                    <option value="0">Off</option>
+                    <option value="15">15m</option>
+                    <option value="30">30m</option>
+                    <option value="60">60m</option>
+                  </select>
+                  <span class="sleep-countdown" id="np-sleep-countdown"></span>
+                </label>
+
+                <button class="pill-action pill-lyric-shortcut" id="np-quick-lyric-card-btn" type="button" disabled>
+                  <span>↗ Lyric Card</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Up Next Queue -->
+          <div class="np-pane np-pane-white" id="np-pane-queue" role="tabpanel" hidden>
+            <div class="queue-toolbar">
+              <span class="queue-count" id="np-queue-count">0 tracks</span>
+              <div class="queue-toolbar-right">
+                <label class="inline-switch">
+                  <input id="np-autoplay-toggle" type="checkbox" checked>
+                  <span>Autoplay</span>
+                </label>
+                <button class="card-secondary-button" id="np-clear-queue-btn" type="button">Clear</button>
+              </div>
+            </div>
+            <div class="queue-list" id="np-queue-list"></div>
+          </div>
+
+          <!-- Tab 3: Lyrics + Share Lyric Card -->
+          <div class="np-pane np-pane-white" id="np-pane-lyrics" role="tabpanel" hidden>
+            <div class="lyrics-toolbar">
+              <span class="modal-kicker">LYRICS</span>
+              <button class="button button-primary share-lyric-btn" id="share-lyric-card" type="button" disabled title="Play a track with lyrics to share a lyric card">↗ Share Lyric Card</button>
+            </div>
+            <div class="lyrics-scroll" id="np-lyrics-list" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop settings-backdrop" id="settings-modal" hidden>
+      <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="modal-header">
+          <button class="icon-button" id="settings-close-btn" type="button" aria-label="Close settings">✕</button>
+          <span class="modal-kicker">SETTINGS</span>
+          <span class="settings-header-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="settings-content">
+          <div class="settings-section" id="settings-install-section">
+            <h2>Install App</h2>
+            <p class="settings-note" id="settings-install-copy">Install Akilan Music World on your home screen for a full-screen standalone mobile experience.</p>
+            <button class="button button-primary settings-install-btn" id="settings-install-btn" type="button">Install App</button>
+          </div>
+
+          <div class="settings-section settings-divider">
+            <h3 id="settings-title">Server & YouTube Search</h3>
+            <p class="settings-note" id="settings-yt-status">Checking server configuration…</p>
+            <p class="settings-note settings-disclaimer">Your YouTube API key lives strictly in server <code>.env</code> — never exposed to the browser. YouTube videos play inside the official IFrame Player with standard controls, ads, and foreground playback.</p>
+          </div>
+
+          <div class="settings-section settings-divider">
+            <h3>Playback & History</h3>
+            <label class="settings-toggle-row">
+              <span>Pause listen & search history</span>
+              <input id="settings-history-toggle" type="checkbox">
+            </label>
+            <label class="settings-toggle-row">
+              <span>Autoplay similar tracks</span>
+              <input id="settings-autoplay-toggle" type="checkbox" checked>
+            </label>
+            <label class="settings-toggle-row" for="settings-speed-select">
+              <span>Default playback speed</span>
+              <select id="settings-speed-select" class="settings-select">
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="settings-section settings-divider">
+            <h3>Play YouTube Link (No Key Needed)</h3>
+            <form class="settings-link-form" id="settings-yt-link-form" novalidate>
+              <label class="sr-only" for="settings-yt-link-input">YouTube song URL</label>
+              <input id="settings-yt-link-input" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+              <button class="button button-primary" type="submit">Play</button>
+            </form>
+            <p class="settings-status" id="settings-yt-link-status" role="status"></p>
+          </div>
+
+          <div class="settings-section settings-divider">
+            <h3>Data & Backup</h3>
+            <div class="settings-data-actions">
+              <button class="button button-quiet" id="settings-export-btn" type="button">Export Backup JSON</button>
+              <button class="button button-quiet button-danger-outline" id="settings-clear-history-btn" type="button">Clear Listen History</button>
+              <button class="button button-quiet button-danger-outline" id="settings-clear-search-btn" type="button">Clear Search History</button>
+            </div>
+          </div>
+
+          <div class="settings-section settings-divider settings-about-section">
+            <h3>About</h3>
+            <p class="settings-about">Akilan Music World • Developed by Akilan</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Add to Playlist Modal -->
+    <div class="modal-backdrop picker-backdrop" id="playlist-picker-modal" hidden>
+      <section class="picker-dialog" role="dialog" aria-modal="true" aria-labelledby="playlist-picker-title">
+        <div class="modal-header">
+          <button class="icon-button" type="button" data-close-playlist-picker aria-label="Close playlist picker">✕</button>
+          <span class="modal-kicker" id="playlist-picker-title">ADD TO PLAYLIST</span>
+          <span class="settings-header-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="picker-content">
+          <p class="picker-track-label" id="playlist-picker-track"></p>
+          <div class="picker-list" id="playlist-picker-list"></div>
+          <form class="picker-create-form" id="picker-create-playlist-form">
+            <label class="sr-only" for="picker-new-playlist-name">New playlist name</label>
+            <input id="picker-new-playlist-name" type="text" maxlength="80" placeholder="Create new playlist…">
+            <button class="button button-primary" type="submit">Create & Add</button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div class="modal-backdrop confirm-backdrop" id="confirm-modal" hidden>
+      <section class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <h2 id="confirm-title">Are you sure?</h2>
+        <p id="confirm-message"></p>
+        <div class="confirm-actions">
+          <button class="button button-quiet" id="confirm-cancel-btn" type="button">Cancel</button>
+          <button class="button button-danger" id="confirm-ok-btn" type="button">Confirm</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-host" id="toast-host" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Preserved classic modules + ES module entrypoint -->
+    <script src="./js/local-library.js" defer></script>
+    <script src="./js/lyric-card.js" defer></script>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
