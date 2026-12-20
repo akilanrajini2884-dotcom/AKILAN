@@ -196,14 +196,23 @@ export function initPlaylistPickerModal() {
   });
 }
 
-// --- Floating Context Menu (3-dot menu) ---
+// --- Floating Context Menu / Mobile Bottom Action Sheet (3-dot menu) ---
 let activeMenu = null;
+let activeMenuBackdrop = null;
 
 export function closeContextMenu() {
-  if (!activeMenu) return false;
-  activeMenu.remove();
-  activeMenu = null;
-  return true;
+  let closed = false;
+  if (activeMenu) {
+    activeMenu.remove();
+    activeMenu = null;
+    closed = true;
+  }
+  if (activeMenuBackdrop) {
+    activeMenuBackdrop.remove();
+    activeMenuBackdrop = null;
+    closed = true;
+  }
+  return closed;
 }
 
 export function openContextMenu(anchorEl, rawTrack, extra = {}) {
@@ -211,14 +220,59 @@ export function openContextMenu(anchorEl, rawTrack, extra = {}) {
   if (!track) return;
   closeContextMenu();
 
-  const menu = el("div", "context-menu");
+  const isMobileSheet = window.matchMedia && window.matchMedia("(max-width: 860px)").matches;
+  const menu = el("div", `context-menu${isMobileSheet ? " is-bottom-sheet" : ""}`);
   menu.setAttribute("role", "menu");
+
+  if (isMobileSheet) {
+    const backdrop = el("div", "context-sheet-backdrop");
+    backdrop.addEventListener("click", () => closeContextMenu());
+    document.body.append(backdrop);
+    activeMenuBackdrop = backdrop;
+
+    const handle = el("div", "sheet-drag-handle");
+    handle.setAttribute("aria-hidden", "true");
+    handle.append(el("span"));
+    menu.append(handle);
+
+    const head = el("div", "context-sheet-head");
+    const thumb = el("span", "context-sheet-thumb");
+    setArtwork(thumb, track.artwork);
+    const meta = el("div", "context-sheet-meta");
+    meta.append(
+      el("span", "context-sheet-title", track.title),
+      el("span", "context-sheet-artist", track.artist)
+    );
+    head.append(thumb, meta);
+    menu.append(head);
+
+    // Swipe down on sheet handle/header to close
+    let startY = 0;
+    let deltaY = 0;
+    menu.addEventListener("touchstart", (ev) => {
+      if (menu.scrollTop > 0) { startY = 0; return; }
+      startY = ev.touches[0].clientY;
+      deltaY = 0;
+    }, { passive: true });
+    menu.addEventListener("touchmove", (ev) => {
+      if (!startY) return;
+      deltaY = Math.max(0, ev.touches[0].clientY - startY);
+      if (deltaY > 6) menu.style.transform = `translateY(${deltaY}px)`;
+    }, { passive: true });
+    menu.addEventListener("touchend", () => {
+      if (!startY) return;
+      if (deltaY > 85) closeContextMenu();
+      else menu.style.transform = "";
+      startY = 0;
+      deltaY = 0;
+    });
+  }
 
   const addItem = (label, iconPaths, onClick, danger = false) => {
     const btn = el("button", `context-menu-item${danger ? " is-danger" : ""}`);
     btn.type = "button";
     btn.setAttribute("role", "menuitem");
-    btn.append(svgIcon(iconPaths, 16), el("span", "", label));
+    btn.append(svgIcon(iconPaths, 18), el("span", "", label));
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       closeContextMenu();
@@ -260,7 +314,7 @@ export function openContextMenu(anchorEl, rawTrack, extra = {}) {
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.setAttribute("role", "menuitem");
-    a.append(svgIcon(ICONS.share, 16), el("span", "", track.source === "youtube" ? "Open on YouTube" : "Open Source"));
+    a.append(svgIcon(ICONS.share, 18), el("span", "", track.source === "youtube" ? "Open on YouTube" : "Open Source"));
     a.addEventListener("click", () => closeContextMenu());
     menu.append(a);
   }
@@ -268,7 +322,15 @@ export function openContextMenu(anchorEl, rawTrack, extra = {}) {
   document.body.append(menu);
   activeMenu = menu;
 
-  // Viewport-safe positioning
+  if (isMobileSheet) {
+    window.requestAnimationFrame(() => {
+      menu.classList.add("is-open");
+      if (activeMenuBackdrop) activeMenuBackdrop.classList.add("is-open");
+    });
+    return;
+  }
+
+  // Viewport-safe desktop positioning
   const rect = anchorEl.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
   const pad = 8;

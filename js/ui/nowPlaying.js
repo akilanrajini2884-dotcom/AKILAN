@@ -6,30 +6,155 @@ import {
 } from "../utils.js";
 import {
   configurePlayer, playTrack, togglePlay, playNext, playPrevious,
-  seekTo, setVolume, toggleMute, setPlaybackRate, setSleepTimer,
-  toggleShuffle, cycleRepeat, moveQueueItem, removeFromQueue,
-  clearUpcomingQueue, getLyricCardPayload
+  seekTo, seekBy, setVolume, toggleMute, setPlaybackRate, setTempSpeedActive,
+  setSleepTimer, toggleShuffle, cycleRepeat, moveQueueItem, removeFromQueue,
+  clearUpcomingQueue, getLyricCardPayload, syncWakeLock, releaseWakeLock
 } from "../player.js";
 import {
   toggleReaction, toggleWatchLater, toggleFollowArtist, openPlaylistPickerModal
 } from "./cards.js";
 
 let refs = {};
+let ytControlsHideTimer = 0;
+let lastTapAt = 0;
+let lastTapSide = "";
+let seekRippleTimer = 0;
+let holdSpeedTimer = 0;
+let holdSpeedActive = false;
+
+export function closeOptionSheet() {
+  if (!refs.optionSheetModal || refs.optionSheetModal.hidden) return false;
+  refs.optionSheetModal.hidden = true;
+  if (refs.optionSheetDialog) refs.optionSheetDialog.style.transform = "";
+  return true;
+}
+
+function openOptionSheet({ title, options, currentValue, onSelect }) {
+  if (!refs.optionSheetModal || !refs.optionSheetList) return;
+  refs.optionSheetTitle.textContent = title;
+  refs.optionSheetList.replaceChildren();
+  options.forEach((opt) => {
+    const selected = String(opt.value) === String(currentValue);
+    const btn = el("button", `option-sheet-item${selected ? " is-selected" : ""}`);
+    btn.type = "button";
+    const labelSpan = el("span", "option-sheet-label", opt.label);
+    btn.append(labelSpan);
+    if (selected) {
+      btn.append(el("span", "option-sheet-check", "✓"));
+    }
+    btn.addEventListener("click", () => {
+      closeOptionSheet();
+      onSelect(opt.value);
+    });
+    refs.optionSheetList.append(btn);
+  });
+  refs.optionSheetModal.hidden = false;
+  const first = refs.optionSheetList.querySelector("button.is-selected, button");
+  if (first) first.focus();
+}
+
+function clearYtControlsHideTimer() {
+  if (ytControlsHideTimer) {
+    window.clearTimeout(ytControlsHideTimer);
+    ytControlsHideTimer = 0;
+  }
+}
+
+function isLandscapeCompact() {
+  return Boolean(window.matchMedia && window.matchMedia("(orientation: landscape) and (max-height: 540px)").matches);
+}
+
+function scheduleYtControlsAutoHide() {
+  clearYtControlsHideTimer();
+  const isYt = Boolean(state.currentTrack && state.currentTrack.source === "youtube");
+  if (!isYt || !state.isPlaying || !state.nowPlayingOpen || !isLandscapeCompact()) {
+    refs.dialog?.classList.remove("yt-controls-hidden");
+    return;
+  }
+  ytControlsHideTimer = window.setTimeout(() => {
+    if (state.isPlaying && state.nowPlayingOpen && isLandscapeCompact()) {
+      refs.dialog?.classList.add("yt-controls-hidden");
+    }
+  }, 3500);
+}
+
+async function toggleFullscreenRotate() {
+  const dialog = refs.dialog;
+  if (!dialog) return;
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  try {
+    if (!fsEl) {
+      if (typeof dialog.requestFullscreen === "function") {
+        await dialog.requestFullscreen();
+      } else if (typeof dialog.webkitRequestFullscreen === "function") {
+        await dialog.webkitRequestFullscreen();
+      } else {
+        dialog.classList.toggle("is-landscape-fs");
+      }
+      if (screen.orientation && typeof screen.orientation.lock === "function") {
+        try { await screen.orientation.lock("landscape"); } catch { /* ignore NotSupportedError */ }
+      }
+    } else {
+      if (typeof document.exitFullscreen === "function") {
+        await document.exitFullscreen();
+      } else if (typeof document.webkitExitFullscreen === "function") {
+        await document.webkitExitFullscreen();
+      }
+      if (screen.orientation && typeof screen.orientation.unlock === "function") {
+        try { screen.orientation.unlock(); } catch { /* ignore */ }
+      }
+    }
+  } catch {
+    dialog.classList.toggle("is-landscape-fs");
+  }
+  syncFullscreenUI();
+}
+
+function syncFullscreenUI() {
+  const active = Boolean(
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    refs.dialog?.classList.contains("is-landscape-fs")
+  );
+  if (refs.rotateBtn) {
+    refs.rotateBtn.classList.toggle("is-active", active);
+    refs.rotateBtn.setAttribute("aria-pressed", String(active));
+    refs.rotateBtn.setAttribute("aria-label", active ? "Exit fullscreen" : "Toggle fullscreen / landscape");
+    refs.rotateBtn.title = active ? "Exit fullscreen" : "Fullscreen / Rotate";
+  }
+}
 
 export function openNowPlaying(tab = state.nowPlayingTab || "player") {
   state.nowPlayingOpen = true;
   state.nowPlayingTab = tab;
   refs.modal.hidden = false;
+  refs.dialog?.classList.remove("yt-controls-hidden");
   syncNowPlayingTab();
   renderLyricsPanel();
   renderQueuePanel();
+  syncWakeLock();
+  scheduleYtControlsAutoHide();
   refs.closeBtn.focus();
 }
 
 export function closeNowPlaying() {
   if (!state.nowPlayingOpen) return false;
+  clearYtControlsHideTimer();
+  endHoldSpeed();
   state.nowPlayingOpen = false;
+  refs.dialog.style.transform = "";
+  refs.dialog.classList.remove("yt-controls-hidden", "is-landscape-fs");
   refs.modal.hidden = true;
+  releaseWakeLock();
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    try {
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      if (screen.orientation && typeof screen.orientation.unlock === "function") {
+        screen.orientation.unlock();
+      }
+    } catch { /* ignore */ }
+  }
   refs.miniExpandBtn.focus();
   return true;
 }
@@ -85,8 +210,17 @@ function syncTrackUI() {
   refs.npTitle.textContent = t ? t.title : "Nothing playing yet";
   refs.npArtist.textContent = t ? t.artist : "Pick a track to start listening";
   setArtwork(refs.npArt, t ? t.artwork : "");
+  if (refs.vinylDisc) refs.vinylDisc.hidden = isYt;
   refs.npArt.hidden = isYt;
   refs.ytWrap.hidden = !isYt;
+  if (refs.ytFgNote) refs.ytFgNote.hidden = !isYt;
+  if (refs.dialog) refs.dialog.classList.toggle("is-youtube", isYt);
+  if (refs.ytControlsToggle) refs.ytControlsToggle.hidden = !isYt;
+  if (!isYt) {
+    clearYtControlsHideTimer();
+    refs.dialog?.classList.remove("yt-controls-hidden");
+  }
+  syncWakeLock();
 
   refs.npPlayBtn.disabled = !t;
   refs.npPrevBtn.disabled = !t;
@@ -133,6 +267,9 @@ function syncPlaybackUI() {
   refs.npPlayBtn.replaceChildren(svgIcon(icon, 30));
   refs.npPlayBtn.setAttribute("aria-label", label);
   refs.npStatus.textContent = state.playbackStatus || "";
+  if (refs.dialog) refs.dialog.classList.toggle("is-playing", Boolean(state.isPlaying));
+  syncWakeLock();
+  scheduleYtControlsAutoHide();
 }
 
 function syncTimeUI() {
@@ -171,17 +308,18 @@ function syncVolumeUI() {
 }
 
 function syncSleepUI() {
-  refs.sleepSelect.value = String(state.sleepMinutes || 0);
+  const mins = Number(state.sleepMinutes) || 0;
+  if (refs.sleepLabel) refs.sleepLabel.textContent = mins > 0 ? `${mins}m` : "Off";
   if (!state.sleepEndsAt) {
     refs.sleepCountdown.textContent = "";
     return;
   }
   const secs = Math.max(0, Math.ceil((state.sleepEndsAt - Date.now()) / 1000));
-  refs.sleepCountdown.textContent = secs > 0 ? `${formatTime(secs)} left` : "";
+  refs.sleepCountdown.textContent = secs > 0 ? `(${formatTime(secs)})` : "";
 }
 
 function syncSettingsUI() {
-  refs.speedSelect.value = String(state.playbackRate);
+  if (refs.speedLabel) refs.speedLabel.textContent = `${state.playbackRate}x`;
   refs.autoplayQueueToggle.checked = Boolean(state.settings.autoplay_enabled);
   refs.settingsAutoplayToggle.checked = Boolean(state.settings.autoplay_enabled);
   refs.settingsHistoryToggle.checked = Boolean(state.settings.history_paused);
@@ -301,20 +439,244 @@ function renderQueuePanel() {
   });
 }
 
+function showSeekRipple(side) {
+  const node = side === "left" ? refs.seekRippleLeft : refs.seekRippleRight;
+  if (!node) return;
+  node.classList.remove("is-active");
+  // Force reflow so rapid double-taps replay ripple smoothly
+  void node.offsetWidth;
+  node.classList.add("is-active");
+  window.clearTimeout(seekRippleTimer);
+  seekRippleTimer = window.setTimeout(() => {
+    refs.seekRippleLeft?.classList.remove("is-active");
+    refs.seekRippleRight?.classList.remove("is-active");
+  }, 650);
+}
+
+function endHoldSpeed() {
+  if (holdSpeedTimer) {
+    window.clearTimeout(holdSpeedTimer);
+    holdSpeedTimer = 0;
+  }
+  if (holdSpeedActive) {
+    holdSpeedActive = false;
+    setTempSpeedActive(false);
+    refs.tempSpeedPill?.classList.remove("is-active");
+  }
+}
+
+function wireGestures() {
+  // 1. Double-tap to seek (-10s left / +10s right) + Press-and-hold (~400ms) for 2x speed
+  const gestureZone = refs.mediaStage;
+  if (gestureZone) {
+    gestureZone.addEventListener("pointerdown", (ev) => {
+      if (ev.button && ev.button !== 0) return;
+      if (ev.target.closest("button, a, input, select")) return;
+      if (!state.currentTrack) return;
+      holdSpeedTimer = window.setTimeout(() => {
+        holdSpeedTimer = 0;
+        if (!state.currentTrack) return;
+        holdSpeedActive = true;
+        setTempSpeedActive(true);
+        refs.tempSpeedPill?.classList.add("is-active");
+      }, 400);
+    });
+    for (const evtName of ["pointerup", "pointercancel", "pointerleave"]) {
+      gestureZone.addEventListener(evtName, () => {
+        if (holdSpeedActive) {
+          endHoldSpeed();
+        } else if (holdSpeedTimer) {
+          window.clearTimeout(holdSpeedTimer);
+          holdSpeedTimer = 0;
+        }
+      });
+    }
+    gestureZone.addEventListener("click", (ev) => {
+      if (ev.target.closest("button, a, input, select")) return;
+      if (!state.currentTrack || holdSpeedActive) return;
+      const rect = gestureZone.getBoundingClientRect();
+      const side = ev.clientX - rect.left < rect.width / 2 ? "left" : "right";
+      const now = Date.now();
+      if (lastTapSide === side && now - lastTapAt < 340) {
+        seekBy(side === "left" ? -10 : 10);
+        showSeekRipple(side);
+        lastTapAt = 0;
+        lastTapSide = "";
+      } else {
+        lastTapAt = now;
+        lastTapSide = side;
+      }
+    });
+  }
+
+  // 2. Also allow press-and-hold 2x speed on the coral panel area outside YouTube iframe/buttons
+  if (refs.coralPanel) {
+    refs.coralPanel.addEventListener("pointerdown", (ev) => {
+      if (ev.button && ev.button !== 0) return;
+      if (ev.target.closest("#np-media-stage, button, a, input, select")) return;
+      if (!state.currentTrack) return;
+      holdSpeedTimer = window.setTimeout(() => {
+        holdSpeedTimer = 0;
+        holdSpeedActive = true;
+        setTempSpeedActive(true);
+        refs.tempSpeedPill?.classList.add("is-active");
+      }, 400);
+    });
+    for (const evtName of ["pointerup", "pointercancel", "pointerleave"]) {
+      refs.coralPanel.addEventListener(evtName, endHoldSpeed);
+    }
+  }
+
+  // 3. Swipe down on Now Playing header/drag-handle/coral panel to minimize
+  const swipeMinimizeTargets = [refs.dragHandleWrap, refs.header, refs.coralPanel].filter(Boolean);
+  for (const target of swipeMinimizeTargets) {
+    let startX = 0;
+    let startY = 0;
+    let deltaY = 0;
+    let tracking = false;
+    let verticalLock = false;
+    target.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1) return;
+      if (ev.target.closest("button, a, input, select, iframe")) return;
+      if (target === refs.coralPanel && target.scrollTop > 0) return;
+      startX = ev.touches[0].clientX;
+      startY = ev.touches[0].clientY;
+      deltaY = 0;
+      tracking = true;
+      verticalLock = false;
+    }, { passive: true });
+    target.addEventListener("touchmove", (ev) => {
+      if (!tracking) return;
+      const dx = ev.touches[0].clientX - startX;
+      const dy = ev.touches[0].clientY - startY;
+      if (Math.abs(dy) > 10 || Math.abs(dx) > 10) {
+        if (holdSpeedTimer) {
+          window.clearTimeout(holdSpeedTimer);
+          holdSpeedTimer = 0;
+        }
+      }
+      if (!verticalLock && dy > 12 && dy > Math.abs(dx) * 1.4) {
+        verticalLock = true;
+      }
+      if (verticalLock && dy > 0) {
+        deltaY = dy;
+        refs.dialog.style.transition = "none";
+        refs.dialog.style.transform = `translateY(${deltaY}px)`;
+      }
+    }, { passive: true });
+    target.addEventListener("touchend", () => {
+      if (!tracking) return;
+      tracking = false;
+      refs.dialog.style.transition = "";
+      if (verticalLock && deltaY > 90) {
+        closeNowPlaying();
+      } else {
+        refs.dialog.style.transform = "";
+      }
+      deltaY = 0;
+      verticalLock = false;
+    });
+  }
+
+  // 4. Mini-player horizontal swipe left/right to skip Next / Previous
+  const miniBar = document.querySelector(".mini-player");
+  if (miniBar) {
+    let startX = 0;
+    let startY = 0;
+    let deltaX = 0;
+    let horizontalLock = false;
+    miniBar.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1 || !state.currentTrack) return;
+      if (ev.target.closest("input[type='range']")) return;
+      startX = ev.touches[0].clientX;
+      startY = ev.touches[0].clientY;
+      deltaX = 0;
+      horizontalLock = false;
+    }, { passive: true });
+    miniBar.addEventListener("touchmove", (ev) => {
+      if (!startX) return;
+      const dx = ev.touches[0].clientX - startX;
+      const dy = ev.touches[0].clientY - startY;
+      if (!horizontalLock && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        horizontalLock = true;
+      }
+      if (horizontalLock) {
+        deltaX = dx;
+        miniBar.style.transition = "none";
+        miniBar.style.transform = `translateX(${Math.max(-96, Math.min(96, dx * 0.65))}px)`;
+      }
+    }, { passive: true });
+    miniBar.addEventListener("touchend", () => {
+      if (!startX) return;
+      miniBar.style.transition = "";
+      miniBar.style.transform = "";
+      if (horizontalLock && Math.abs(deltaX) > 64) {
+        if (deltaX < 0) playNext();
+        else playPrevious();
+      }
+      startX = 0;
+      deltaX = 0;
+      horizontalLock = false;
+    });
+  }
+
+  // 5. Swipe down on option sheet & playlist picker mobile sheets to dismiss
+  for (const [dialogEl, closeFn] of [
+    [refs.optionSheetDialog, closeOptionSheet],
+    [document.querySelector("#playlist-picker-modal .picker-dialog"), () => {
+      const m = document.querySelector("#playlist-picker-modal");
+      if (m) m.hidden = true;
+    }]
+  ]) {
+    if (!dialogEl) continue;
+    let startY = 0;
+    let deltaY = 0;
+    dialogEl.addEventListener("touchstart", (ev) => {
+      if (ev.target.closest("input, select, button, .option-sheet-list, .picker-list")) return;
+      startY = ev.touches[0].clientY;
+      deltaY = 0;
+    }, { passive: true });
+    dialogEl.addEventListener("touchmove", (ev) => {
+      if (!startY) return;
+      deltaY = Math.max(0, ev.touches[0].clientY - startY);
+      if (deltaY > 8) dialogEl.style.transform = `translateY(${deltaY}px)`;
+    }, { passive: true });
+    dialogEl.addEventListener("touchend", () => {
+      if (!startY) return;
+      if (deltaY > 80) closeFn();
+      dialogEl.style.transform = "";
+      startY = 0;
+      deltaY = 0;
+    });
+  }
+}
+
 export function initNowPlayingAndSettings() {
   refs = {
     modal: document.querySelector("#now-playing-modal"),
+    dialog: document.querySelector("#now-playing-dialog"),
+    dragHandleWrap: document.querySelector("#np-drag-handle-wrap"),
+    header: document.querySelector("#np-header"),
     closeBtn: document.querySelector("#np-close-btn"),
+    rotateBtn: document.querySelector("#np-rotate-btn"),
     tabButtons: Array.from(document.querySelectorAll("[data-np-tab]")),
     playerPane: document.querySelector("#np-pane-player"),
     queuePane: document.querySelector("#np-pane-queue"),
     lyricsPane: document.querySelector("#np-pane-lyrics"),
+    coralPanel: document.querySelector("#np-coral-panel"),
+    mediaStage: document.querySelector("#np-media-stage"),
+    vinylDisc: document.querySelector("#np-vinyl-disc"),
     npArt: document.querySelector("#np-album-art"),
     ytWrap: document.querySelector("#youtube-player-wrap"),
     ytHost: document.querySelector("#youtube-iframe-host"),
     ytErrorPanel: document.querySelector("#youtube-error-panel"),
     ytErrorText: document.querySelector("#youtube-error-text"),
     ytOpenLink: document.querySelector("#youtube-open-link"),
+    ytFgNote: document.querySelector("#np-yt-fg-note"),
+    ytControlsToggle: document.querySelector("#yt-controls-toggle"),
+    seekRippleLeft: document.querySelector("#np-seek-ripple-left"),
+    seekRippleRight: document.querySelector("#np-seek-ripple-right"),
+    tempSpeedPill: document.querySelector("#np-temp-speed-pill"),
     npTitle: document.querySelector("#np-title"),
     npArtist: document.querySelector("#np-artist"),
     npStatus: document.querySelector("#np-status"),
@@ -332,9 +694,16 @@ export function initNowPlayingAndSettings() {
     npLaterBtn: document.querySelector("#np-later-btn"),
     npPlaylistBtn: document.querySelector("#np-playlist-btn"),
     npFollowBtn: document.querySelector("#np-follow-btn"),
-    speedSelect: document.querySelector("#np-speed-select"),
-    sleepSelect: document.querySelector("#np-sleep-select"),
+    speedBtn: document.querySelector("#np-speed-btn"),
+    speedLabel: document.querySelector("#np-speed-label"),
+    sleepBtn: document.querySelector("#np-sleep-btn"),
+    sleepLabel: document.querySelector("#np-sleep-label"),
     sleepCountdown: document.querySelector("#np-sleep-countdown"),
+    optionSheetModal: document.querySelector("#option-sheet-modal"),
+    optionSheetDialog: document.querySelector("#option-sheet-dialog"),
+    optionSheetTitle: document.querySelector("#option-sheet-title"),
+    optionSheetList: document.querySelector("#option-sheet-list"),
+    optionSheetCloseBtn: document.querySelector("#option-sheet-close-btn"),
     muteBtn: document.querySelector("#np-mute-btn"),
     volumeSlider: document.querySelector("#np-volume-slider"),
     volumeReadout: document.querySelector("#np-volume-readout"),
@@ -425,9 +794,59 @@ export function initNowPlayingAndSettings() {
   // Volume
   refs.volumeSlider.addEventListener("input", () => setVolume(Number(refs.volumeSlider.value) / 100));
 
-  // Speed & Sleep timer
-  refs.speedSelect.addEventListener("change", () => setPlaybackRate(Number(refs.speedSelect.value), true));
-  refs.sleepSelect.addEventListener("change", () => setSleepTimer(Number(refs.sleepSelect.value)));
+  // Rotate / Fullscreen button + fullscreenchange listeners
+  refs.rotateBtn?.addEventListener("click", toggleFullscreenRotate);
+  document.addEventListener("fullscreenchange", syncFullscreenUI);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+  window.addEventListener("orientationchange", () => scheduleYtControlsAutoHide());
+  refs.ytControlsToggle?.addEventListener("click", () => {
+    const hidden = refs.dialog?.classList.toggle("yt-controls-hidden");
+    if (!hidden) scheduleYtControlsAutoHide();
+  });
+
+  // Speed & Sleep timer bottom sheets
+  refs.speedBtn?.addEventListener("click", () => {
+    openOptionSheet({
+      title: "PLAYBACK SPEED",
+      currentValue: state.playbackRate,
+      options: [
+        { value: 0.75, label: "0.75x" },
+        { value: 1, label: "1x (Normal)" },
+        { value: 1.25, label: "1.25x" },
+        { value: 1.5, label: "1.5x" },
+        { value: 2, label: "2x" }
+      ],
+      onSelect: (val) => {
+        setPlaybackRate(Number(val), true);
+        showToast(`Speed set to ${val}x`, "info", 1600);
+      }
+    });
+  });
+
+  refs.sleepBtn?.addEventListener("click", () => {
+    openOptionSheet({
+      title: "SLEEP TIMER",
+      currentValue: state.sleepMinutes || 0,
+      options: [
+        { value: 0, label: "Off" },
+        { value: 15, label: "15 minutes" },
+        { value: 30, label: "30 minutes" },
+        { value: 60, label: "60 minutes" }
+      ],
+      onSelect: (val) => {
+        const mins = Number(val);
+        setSleepTimer(mins);
+        showToast(mins > 0 ? `Sleep timer set for ${mins}m` : "Sleep timer off", "info", 1800);
+      }
+    });
+  });
+
+  refs.optionSheetCloseBtn?.addEventListener("click", closeOptionSheet);
+  refs.optionSheetModal?.addEventListener("click", (ev) => {
+    if (ev.target === refs.optionSheetModal) closeOptionSheet();
+  });
+
+  wireGestures();
 
   // Action buttons
   refs.npLikeBtn.addEventListener("click", () => state.currentTrack && toggleReaction(state.currentTrack, "like"));

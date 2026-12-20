@@ -24,6 +24,10 @@ let activeLocalId = "";
 let userManuallyMuted = false;
 let relatedFetchVersion = 0;
 let isAppendingRelated = false;
+let lastMediaPosUpdateAt = 0;
+let wakeLockSentinel = null;
+let tempSpeedActive = false;
+let speedBeforeTemp = 1;
 
 let callbacks = {
   openNowPlaying: () => {},
@@ -253,10 +257,12 @@ function handleYoutubeStateChange(event) {
     applyPlaybackRateToActive();
     syncYoutubeMetadata();
     startYtPolling();
+    syncWakeLock();
     emit("playback");
   } else if (s === PS.PAUSED) {
     state.isPlaying = false;
     stopYtPolling();
+    releaseWakeLock();
     try {
       const t = event.target.getCurrentTime();
       if (Number.isFinite(t) && t >= 0) state.currentTime = t;
@@ -272,6 +278,7 @@ function handleYoutubeStateChange(event) {
   } else if (s === PS.ENDED) {
     state.isPlaying = false;
     stopYtPolling();
+    releaseWakeLock();
     maybeSyncProgress(true, true);
     handleTrackEnded();
   }
@@ -574,6 +581,7 @@ export async function playTrack(rawTrack, queueList = null, { resumeAt = 0, open
   // Non-YouTube track: stop YouTube immediately
   pauseYoutube();
   callbacks.hideYoutubeError();
+  updateMediaSession(track);
   emit("track");
   emit("queue");
   loadLyrics(track);
@@ -715,6 +723,7 @@ export function seekTo(seconds) {
     try { audio.currentTime = target; } catch { /* ignore */ }
   }
   updateActiveLyric(target);
+  updateMediaSessionPosition(true);
   emit("time");
   scheduleSeekSync();
 }
@@ -757,13 +766,67 @@ export function toggleMute() {
 export function setPlaybackRate(rate, persist = true) {
   const num = Number(rate);
   if (!Number.isFinite(num) || num < 0.25 || num > 3) return;
+  tempSpeedActive = false;
   state.playbackRate = num;
-  state.settings.default_speed = num;
+  if (persist) state.settings.default_speed = num;
   applyPlaybackRateToActive();
+  updateMediaSessionPosition(true);
   emit("settings");
   if (persist) {
     api.updateSettings({ default_speed: num }).catch(() => {});
   }
+}
+
+export function setTempSpeedActive(active) {
+  if (!state.currentTrack) return false;
+  if (active) {
+    if (tempSpeedActive) return true;
+    speedBeforeTemp = Number.isFinite(state.playbackRate) && state.playbackRate > 0 ? state.playbackRate : 1;
+    tempSpeedActive = true;
+    state.playbackRate = 2;
+    applyPlaybackRateToActive();
+    updateMediaSessionPosition(true);
+    return true;
+  }
+  if (!tempSpeedActive) return false;
+  tempSpeedActive = false;
+  state.playbackRate = speedBeforeTemp;
+  applyPlaybackRateToActive();
+  updateMediaSessionPosition(true);
+  return true;
+}
+
+export async function syncWakeLock() {
+  const shouldHold = Boolean(
+    isYoutube(state.currentTrack) &&
+    state.isPlaying &&
+    state.nowPlayingOpen &&
+    document.visibilityState === "visible"
+  );
+  if (!shouldHold) {
+    await releaseWakeLock();
+    return;
+  }
+  if (wakeLockSentinel && !wakeLockSentinel.released) return;
+  if (typeof navigator === "undefined" || !("wakeLock" in navigator) || !navigator.wakeLock) return;
+  try {
+    const sentinel = await navigator.wakeLock.request("screen");
+    wakeLockSentinel = sentinel;
+    sentinel.addEventListener("release", () => {
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+    });
+  } catch {
+    // Ignore NotSupportedError / NotAllowedError gracefully
+  }
+}
+
+export async function releaseWakeLock() {
+  if (!wakeLockSentinel) return;
+  const sentinel = wakeLockSentinel;
+  wakeLockSentinel = null;
+  try {
+    if (!sentinel.released) await sentinel.release();
+  } catch { /* ignore */ }
 }
 
 export function setSleepTimer(minutes) {
@@ -991,10 +1054,10 @@ function updateMediaSession(track) {
     const safeArt = safeHttpsUrl(track.artwork);
     if (safeArt) {
       artwork.push({ src: safeArt, sizes: "512x512", type: "image/jpeg" });
-    } else {
-      artwork.push({ src: "./assets/icons/icon-192.png", sizes: "192x192", type: "image/png" });
-      artwork.push({ src: "./assets/icons/icon-512.png", sizes: "512x512", type: "image/png" });
+      artwork.push({ src: safeArt, sizes: "256x256", type: "image/jpeg" });
     }
+    artwork.push({ src: "./assets/icons/icon-192.png", sizes: "192x192", type: "image/png" });
+    artwork.push({ src: "./assets/icons/icon-512.png", sizes: "512x512", type: "image/png" });
     if (typeof window.MediaMetadata === "function") {
       navigator.mediaSession.metadata = new window.MediaMetadata({
         title: track.title || "Akilan Music World",
@@ -1004,7 +1067,28 @@ function updateMediaSession(track) {
       });
     }
     navigator.mediaSession.playbackState = state.isPlaying ? "playing" : "paused";
+    updateMediaSessionPosition(true);
   } catch { /* ignore unsupported Media Session edge cases */ }
+}
+
+function updateMediaSessionPosition(force = false) {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  if (typeof navigator.mediaSession.setPositionState !== "function") return;
+  if (!state.currentTrack || isYoutube(state.currentTrack)) return;
+  const now = Date.now();
+  if (!force && now - lastMediaPosUpdateAt < 1000) return;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (state.duration || 0);
+  const pos = Number.isFinite(audio.currentTime) && audio.currentTime >= 0 ? audio.currentTime : (state.currentTime || 0);
+  const rate = Number.isFinite(audio.playbackRate) && audio.playbackRate > 0 ? audio.playbackRate : 1;
+  if (dur <= 0) return;
+  lastMediaPosUpdateAt = now;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: dur,
+      playbackRate: rate,
+      position: Math.min(dur, Math.max(0, pos))
+    });
+  } catch { /* ignore invalid range or browser quirks */ }
 }
 
 function initMediaSessionHandlers() {
@@ -1024,9 +1108,43 @@ function initMediaSessionHandlers() {
   bind("nexttrack", () => {
     if (state.currentTrack) playNext();
   });
+  bind("seekbackward", (details) => {
+    if (!state.currentTrack) return;
+    const offset = details && Number.isFinite(details.seekOffset) && details.seekOffset > 0 ? details.seekOffset : 10;
+    seekBy(-offset);
+  });
+  bind("seekforward", (details) => {
+    if (!state.currentTrack) return;
+    const offset = details && Number.isFinite(details.seekOffset) && details.seekOffset > 0 ? details.seekOffset : 10;
+    seekBy(offset);
+  });
+  bind("seekto", (details) => {
+    if (!state.currentTrack || !details || !Number.isFinite(details.seekTime)) return;
+    if (details.fastSeek && !isYoutube(state.currentTrack) && typeof audio.fastSeek === "function") {
+      try {
+        audio.fastSeek(details.seekTime);
+        state.currentTime = audio.currentTime;
+        updateActiveLyric(state.currentTime);
+        updateMediaSessionPosition(true);
+        emit("time");
+        scheduleSeekSync();
+        return;
+      } catch { /* fallback to seekTo */ }
+    }
+    seekTo(details.seekTime);
+  });
 }
 
 initMediaSessionHandlers();
+
+document.addEventListener("visibilitychange", () => {
+  // Never pause HTML5 audio on backgrounding; only re-acquire screen Wake Lock for foreground YouTube playback.
+  if (document.visibilityState === "visible") {
+    syncWakeLock();
+  } else {
+    releaseWakeLock();
+  }
+});
 
 // --- HTML5 Audio event wiring ---
 audio.addEventListener("timeupdate", () => {
@@ -1034,6 +1152,7 @@ audio.addEventListener("timeupdate", () => {
   state.currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
   updateActiveLyric(state.currentTime);
+  updateMediaSessionPosition(false);
   emit("time");
   if (!audio.paused) maybeSyncProgress(false, false);
 });
@@ -1041,18 +1160,21 @@ audio.addEventListener("timeupdate", () => {
 audio.addEventListener("loadedmetadata", () => {
   if (isYoutube(state.currentTrack)) return;
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
+  updateMediaSessionPosition(true);
   emit("time");
 });
 
 audio.addEventListener("durationchange", () => {
   if (isYoutube(state.currentTrack)) return;
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
+  updateMediaSessionPosition(true);
   emit("time");
 });
 
 audio.addEventListener("play", () => {
   if (isYoutube(state.currentTrack)) return;
   state.isPlaying = true;
+  releaseWakeLock();
   updateMediaSession(state.currentTrack);
   emit("playback");
 });

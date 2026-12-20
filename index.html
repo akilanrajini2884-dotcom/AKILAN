@@ -180,9 +180,14 @@
 
     <!-- Split-Panel Coral & White Now Playing Modal -->
     <div class="modal-backdrop np-backdrop" id="now-playing-modal" hidden>
-      <section class="now-playing-dialog" role="dialog" aria-modal="true" aria-labelledby="np-title">
+      <section class="now-playing-dialog" id="now-playing-dialog" role="dialog" aria-modal="true" aria-labelledby="np-title">
+        <!-- Mobile Swipe-Down Drag Handle -->
+        <div class="np-drag-handle-wrap" id="np-drag-handle-wrap" aria-hidden="true">
+          <span class="np-drag-handle"></span>
+        </div>
+
         <!-- Top Coral Header (shared across all 3 tabs) -->
-        <div class="np-header">
+        <div class="np-header" id="np-header">
           <button class="icon-button np-header-icon" id="np-close-btn" type="button" aria-label="Minimize Now Playing">
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
           </button>
@@ -194,6 +199,9 @@
           </div>
 
           <div class="np-header-actions">
+            <button class="icon-button np-header-icon np-rotate-btn" id="np-rotate-btn" type="button" aria-label="Toggle fullscreen / landscape" title="Fullscreen / Rotate">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+            </button>
             <button class="icon-button np-header-icon np-header-like" id="np-like-btn" type="button" aria-label="Like" aria-pressed="false" disabled>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7 11l4.2-6.8a1.6 1.6 0 0 1 2.9.9L13.5 10h5.3a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H7"></path></svg>
             </button>
@@ -203,15 +211,20 @@
         <div class="np-body">
           <!-- Tab 1: Signature Split Coral + White Player -->
           <div class="np-pane np-pane-split" id="np-pane-player" role="tabpanel">
-            <div class="np-coral-panel">
+            <div class="np-coral-panel" id="np-coral-panel">
               <div class="np-track-info">
                 <h2 id="np-title">Nothing playing yet</h2>
                 <p id="np-artist">Pick a track to start listening</p>
                 <p class="playback-status" id="np-status" role="status" aria-live="polite"></p>
+                <p class="np-yt-fg-note" id="np-yt-fg-note" hidden>Background play works on Audius &amp; My Music; official YouTube embeds play in foreground.</p>
               </div>
 
-              <div class="np-media-stage">
-                <div class="art-placeholder np-album-art" id="np-album-art" aria-hidden="true"><span class="art-fallback-note">♫</span></div>
+              <div class="np-media-stage" id="np-media-stage">
+                <div class="vinyl-disc" id="np-vinyl-disc">
+                  <div class="vinyl-ring" aria-hidden="true"></div>
+                  <div class="art-placeholder np-album-art" id="np-album-art" aria-hidden="true"><span class="art-fallback-note">♫</span></div>
+                  <span class="vinyl-center-pin" aria-hidden="true"></span>
+                </div>
                 <div class="youtube-player-wrap" id="youtube-player-wrap" hidden>
                   <div class="youtube-iframe-host" id="youtube-iframe-host"></div>
                   <div class="youtube-error-panel" id="youtube-error-panel" hidden>
@@ -219,6 +232,14 @@
                     <a class="button button-primary youtube-open-link" id="youtube-open-link" href="https://www.youtube.com" target="_blank" rel="noopener noreferrer">Open on YouTube <span aria-hidden="true">↗</span></a>
                   </div>
                 </div>
+                <!-- Non-blocking gesture feedback overlays -->
+                <div class="seek-ripple seek-ripple-left" id="np-seek-ripple-left" aria-hidden="true">
+                  <span class="seek-ripple-text">« 10s</span>
+                </div>
+                <div class="seek-ripple seek-ripple-right" id="np-seek-ripple-right" aria-hidden="true">
+                  <span class="seek-ripple-text">10s »</span>
+                </div>
+                <div class="temp-speed-pill" id="np-temp-speed-pill" aria-hidden="true">2x Speed »</div>
               </div>
 
               <div class="np-transport">
@@ -232,79 +253,74 @@
               </div>
             </div>
 
-            <!-- Crisp White Full-Width Timeline Strip -->
-            <div class="np-timeline-strip">
-              <span class="strip-time" id="np-current-time">0:00</span>
-              <label class="sr-only" for="np-timeline">Track position</label>
-              <input id="np-timeline" type="range" min="0" max="1000" value="0">
-              <span class="strip-time" id="np-duration-time">0:00</span>
-            </div>
+            <!-- Landscape auto-hide tap strip for YouTube fullscreen -->
+            <button class="yt-controls-toggle" id="yt-controls-toggle" type="button" aria-label="Show or hide player controls" hidden></button>
 
-            <!-- Bottom White Control Panel -->
-            <div class="np-white-panel">
-              <div class="np-volume-row">
-                <button class="icon-button np-mute-btn" id="np-mute-btn" type="button" aria-label="Mute"></button>
-                <label class="sr-only" for="np-volume-slider">Volume</label>
-                <input id="np-volume-slider" type="range" min="0" max="100" value="100">
-                <span class="np-volume-readout" id="np-volume-readout">100</span>
+            <!-- Right / Bottom White Container (timeline + controls) -->
+            <div class="np-right-col">
+              <!-- Crisp White Full-Width Timeline Strip -->
+              <div class="np-timeline-strip">
+                <span class="strip-time" id="np-current-time">0:00</span>
+                <label class="sr-only" for="np-timeline">Track position</label>
+                <input id="np-timeline" type="range" min="0" max="1000" value="0">
+                <span class="strip-time" id="np-duration-time">0:00</span>
               </div>
 
-              <div class="np-crimson-row">
-                <button class="icon-button np-crimson-icon" id="np-shuffle-btn" type="button" aria-label="Shuffle" aria-pressed="false">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
-                </button>
+              <!-- Bottom White Control Panel -->
+              <div class="np-white-panel">
+                <div class="np-volume-row">
+                  <button class="icon-button np-mute-btn" id="np-mute-btn" type="button" aria-label="Mute"></button>
+                  <label class="sr-only" for="np-volume-slider">Volume</label>
+                  <input id="np-volume-slider" type="range" min="0" max="100" value="100">
+                  <span class="np-volume-readout" id="np-volume-readout">100</span>
+                </div>
 
-                <button class="np-queue-fab" id="np-open-queue-btn" type="button" aria-label="Open Up Next queue" title="Up Next Queue">
-                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h14M3 12h14M3 18h10M18 16l4 2.5L18 21z"></path></svg>
-                </button>
+                <div class="np-crimson-row">
+                  <button class="icon-button np-crimson-icon" id="np-shuffle-btn" type="button" aria-label="Shuffle" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
+                  </button>
 
-                <button class="icon-button np-crimson-icon repeat-btn" id="np-repeat-btn" type="button" aria-label="Repeat mode">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14m-14 16-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
-                  <span class="repeat-badge" id="np-repeat-badge"></span>
-                </button>
-              </div>
+                  <button class="np-queue-fab" id="np-open-queue-btn" type="button" aria-label="Open Up Next queue" title="Up Next Queue">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h14M3 12h14M3 18h10M18 16l4 2.5L18 21z"></path></svg>
+                  </button>
 
-              <div class="np-action-bar">
-                <button class="pill-action" id="np-later-btn" type="button" aria-pressed="false" disabled>
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
-                  <span>Later</span>
-                </button>
-                <button class="pill-action" id="np-playlist-btn" type="button" disabled>
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h8M18 11v7M15 15h6"></path></svg>
-                  <span>Save</span>
-                </button>
-                <button class="pill-action" id="np-follow-btn" type="button" disabled>Follow</button>
-                <button class="pill-action" id="np-dislike-btn" type="button" aria-pressed="false" aria-label="Dislike" disabled>
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1zM17 13l-4.2 6.8a1.6 1.6 0 0 1-2.9-.9l.6-4.9H5.2a2 2 0 0 1-1.9-2.5l1.4-5.5A2 2 0 0 1 6.6 4H17"></path></svg>
-                </button>
-              </div>
+                  <button class="icon-button np-crimson-icon repeat-btn" id="np-repeat-btn" type="button" aria-label="Repeat mode">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14m-14 16-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+                    <span class="repeat-badge" id="np-repeat-badge"></span>
+                  </button>
+                </div>
 
-              <div class="np-extras">
-                <label class="tool-pill" for="np-speed-select">
-                  <span>Speed</span>
-                  <select id="np-speed-select" aria-label="Playback speed">
-                    <option value="0.75">0.75x</option>
-                    <option value="1" selected>1x</option>
-                    <option value="1.25">1.25x</option>
-                    <option value="1.5">1.5x</option>
-                    <option value="2">2x</option>
-                  </select>
-                </label>
+                <div class="np-action-bar">
+                  <button class="pill-action" id="np-later-btn" type="button" aria-pressed="false" disabled>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+                    <span>Later</span>
+                  </button>
+                  <button class="pill-action" id="np-playlist-btn" type="button" disabled>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h8M18 11v7M15 15h6"></path></svg>
+                    <span>Save</span>
+                  </button>
+                  <button class="pill-action" id="np-follow-btn" type="button" disabled>Follow</button>
+                  <button class="pill-action" id="np-dislike-btn" type="button" aria-pressed="false" aria-label="Dislike" disabled>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1zM17 13l-4.2 6.8a1.6 1.6 0 0 1-2.9-.9l.6-4.9H5.2a2 2 0 0 1-1.9-2.5l1.4-5.5A2 2 0 0 1 6.6 4H17"></path></svg>
+                  </button>
+                </div>
 
-                <label class="tool-pill" for="np-sleep-select">
-                  <span>Sleep</span>
-                  <select id="np-sleep-select" aria-label="Sleep timer">
-                    <option value="0">Off</option>
-                    <option value="15">15m</option>
-                    <option value="30">30m</option>
-                    <option value="60">60m</option>
-                  </select>
-                  <span class="sleep-countdown" id="np-sleep-countdown"></span>
-                </label>
+                <div class="np-extras">
+                  <button class="tool-pill tool-pill-btn" id="np-speed-btn" type="button" aria-haspopup="dialog" aria-label="Playback speed">
+                    <span>Speed</span>
+                    <strong id="np-speed-label">1x</strong>
+                  </button>
 
-                <button class="pill-action pill-lyric-shortcut" id="np-quick-lyric-card-btn" type="button" disabled>
-                  <span>↗ Lyric Card</span>
-                </button>
+                  <button class="tool-pill tool-pill-btn" id="np-sleep-btn" type="button" aria-haspopup="dialog" aria-label="Sleep timer">
+                    <span>Sleep</span>
+                    <strong id="np-sleep-label">Off</strong>
+                    <span class="sleep-countdown" id="np-sleep-countdown"></span>
+                  </button>
+
+                  <button class="pill-action pill-lyric-shortcut" id="np-quick-lyric-card-btn" type="button" disabled>
+                    <span>↗ Lyric Card</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -354,7 +370,7 @@
           <div class="settings-section settings-divider">
             <h3 id="settings-title">Server & YouTube Search</h3>
             <p class="settings-note" id="settings-yt-status">Checking server configuration…</p>
-            <p class="settings-note settings-disclaimer">Your YouTube API key lives strictly in server <code>.env</code> — never exposed to the browser. YouTube videos play inside the official IFrame Player with standard controls, ads, and foreground playback.</p>
+            <p class="settings-note settings-disclaimer">Your YouTube API key lives strictly in server <code>.env</code> — never exposed to the browser. Background play works on Audius and My Music offline tracks; official YouTube embeds play in the foreground with standard YouTube controls and ads per browser/YouTube rules.</p>
           </div>
 
           <div class="settings-section settings-divider">
@@ -406,9 +422,10 @@
       </section>
     </div>
 
-    <!-- Add to Playlist Modal -->
+    <!-- Add to Playlist Modal (Bottom Sheet on Mobile) -->
     <div class="modal-backdrop picker-backdrop" id="playlist-picker-modal" hidden>
       <section class="picker-dialog" role="dialog" aria-modal="true" aria-labelledby="playlist-picker-title">
+        <div class="sheet-drag-handle" aria-hidden="true"><span></span></div>
         <div class="modal-header">
           <button class="icon-button" type="button" data-close-playlist-picker aria-label="Close playlist picker">✕</button>
           <span class="modal-kicker" id="playlist-picker-title">ADD TO PLAYLIST</span>
@@ -423,6 +440,19 @@
             <button class="button button-primary" type="submit">Create & Add</button>
           </form>
         </div>
+      </section>
+    </div>
+
+    <!-- Reusable Bottom Option Sheet (Speed / Sleep Timer) -->
+    <div class="modal-backdrop sheet-backdrop" id="option-sheet-modal" hidden>
+      <section class="option-sheet-dialog" id="option-sheet-dialog" role="dialog" aria-modal="true" aria-labelledby="option-sheet-title">
+        <div class="sheet-drag-handle" aria-hidden="true"><span></span></div>
+        <div class="modal-header">
+          <button class="icon-button" id="option-sheet-close-btn" type="button" aria-label="Close menu">✕</button>
+          <span class="modal-kicker" id="option-sheet-title">OPTIONS</span>
+          <span class="settings-header-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="option-sheet-list" id="option-sheet-list"></div>
       </section>
     </div>
 
