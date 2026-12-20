@@ -1,6 +1,6 @@
 // Configure your deployed Vercel origin here for native Android APK API calls.
 // Web / PWA / local dev builds keep relative "/api/*" paths automatically.
-const DEFAULT_NATIVE_API_BASE = "https://YOUR-VERCEL-APP.vercel.app";
+const DEFAULT_NATIVE_API_BASE = "https://akilan-music.vercel.app";
 
 export function isNativeAndroid() {
   try {
