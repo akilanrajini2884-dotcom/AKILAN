@@ -323,7 +323,7 @@ async function searchItunes(query) {
 
   // country=IN prioritizes Indian & Tamil catalogs reliably
   const params = new URLSearchParams({ term: query, country: "IN", entity: "song", limit: "15" });
-  const { response, body } = await fetchJsonWithTimeout(`https://itunes.apple.com/search?${params}`, 8000);
+  const { response, body } = await fetchJsonWithTimeout(`https://itunes.apple.com/search?${params}`, 3800);
   if (!response.ok) throw new Error(`iTunes search failed (HTTP ${response.status}).`);
   const tracks = (body && Array.isArray(body.results) ? body.results : [])
     .map(normalizeItunesItem)
@@ -339,7 +339,7 @@ async function searchAudius(query) {
   if (cached) return { tracks: cached, cached: true };
 
   const params = new URLSearchParams({ query, app_name: APP_NAME });
-  const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/search?${params}`, 6000);
+  const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/search?${params}`, 3800);
   if (!response.ok) throw new Error(`Audius search failed (HTTP ${response.status}).`);
   const tracks = (body && Array.isArray(body.data) ? body.data : [])
     .map(normalizeAudiusItem)
@@ -365,7 +365,7 @@ async function searchYoutube(query, maxResults = 10) {
     q: query,
     key: YOUTUBE_API_KEY
   });
-  const { response, body } = await fetchJsonWithTimeout(`https://www.googleapis.com/youtube/v3/search?${params}`, 8000);
+  const { response, body } = await fetchJsonWithTimeout(`https://www.googleapis.com/youtube/v3/search?${params}`, 3800);
   if (!response.ok) throw new Error(parseYoutubeError(response.status, body));
   const tracks = (body && Array.isArray(body.items) ? body.items : [])
     .map(normalizeYoutubeItem)
@@ -516,7 +516,7 @@ async function getTrendingTracks() {
   // Fallback to general Audius trending or cached catalog
   try {
     const params = new URLSearchParams({ app_name: APP_NAME, limit: "20" });
-    const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/trending?${params}`, 6500);
+    const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/trending?${params}`, 3800);
     if (response.ok) {
       const tracks = sortByTamilPriority(
         (body && Array.isArray(body.data) ? body.data : []).map(normalizeAudiusItem).filter(Boolean),
@@ -634,7 +634,7 @@ async function fetchLyrics({ title, artist = "", album = "", duration = 0, sourc
   if (Number.isFinite(duration) && duration > 0) params.set("duration", String(Math.round(duration)));
 
   try {
-    const { response, body } = await fetchJsonWithTimeout(`https://lrclib.net/api/get?${params}`, 6000);
+    const { response, body } = await fetchJsonWithTimeout(`https://lrclib.net/api/get?${params}`, 3800);
     if (response.ok && body && (body.plainLyrics || body.syncedLyrics)) {
       const value = {
         plainLyrics: typeof body.plainLyrics === "string" ? body.plainLyrics : "",
@@ -649,7 +649,7 @@ async function fetchLyrics({ title, artist = "", album = "", duration = 0, sourc
 
   const searchQuery = source === "youtube" ? cleanedTitle : `${cleanedTitle} ${cleanedArtist}`.trim();
   const searchParams = new URLSearchParams({ q: searchQuery });
-  const { response, body } = await fetchJsonWithTimeout(`https://lrclib.net/api/search?${searchParams}`, 6000);
+  const { response, body } = await fetchJsonWithTimeout(`https://lrclib.net/api/search?${searchParams}`, 3800);
   if (!response.ok) throw new Error(`LRCLIB search failed (HTTP ${response.status}).`);
 
   const candidates = Array.isArray(body) ? body : [];
@@ -679,9 +679,104 @@ async function fetchLyrics({ title, artist = "", album = "", duration = 0, sourc
   return { ...value, title, artist, cleanedTitle, cleanedArtist, cached: false };
 }
 
+async function getArtistTracks(artistName) {
+  const cleanName = String(artistName || "").trim().slice(0, 120);
+  const norm = db.normalizeQuery(cleanName);
+  const cacheKey = `artist:v1:${norm}`;
+  const cached = readCache(cacheKey);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+
+  const allowTamilSort = !hasExplicitOtherLanguage(cleanName);
+  const effectiveQuery = allowTamilSort && !/\btamil\b|\btamizh\b/i.test(cleanName)
+    ? `${cleanName} tamil songs`
+    : `${cleanName} songs`;
+
+  const [ytRes, audiusRes, itunesRes] = await Promise.allSettled([
+    YOUTUBE_API_KEY ? searchYoutube(effectiveQuery, 12) : Promise.resolve({ disabled: true, tracks: [] }),
+    searchAudius(cleanName),
+    searchItunes(cleanName)
+  ]);
+
+  const ytTracks = ytRes.status === "fulfilled" && !ytRes.value.disabled ? ytRes.value.tracks : [];
+  const audiusTracks = audiusRes.status === "fulfilled" ? audiusRes.value.tracks : [];
+  const itunesTracks = itunesRes.status === "fulfilled" ? itunesRes.value.tracks : [];
+
+  const tokens = cleanName.toLocaleLowerCase().split(/[\s.,]+/).filter((w) => w.length >= 2);
+  const matchArtistScore = (track) => {
+    const tArtist = String(track.artist || "").toLocaleLowerCase();
+    const tTitle = String(track.title || "").toLocaleLowerCase();
+    const lowerName = cleanName.toLocaleLowerCase();
+    let s = 0;
+    if (tArtist === lowerName) s += 20;
+    else if (tArtist.includes(lowerName)) s += 14;
+    else {
+      const matched = tokens.filter((tok) => tArtist.includes(tok)).length;
+      if (matched === tokens.length && tokens.length > 0) s += 12;
+      else s += matched * 4;
+    }
+    if (tTitle.includes(lowerName)) s += 6;
+    return s;
+  };
+
+  const seen = new Set();
+  const deduped = [];
+  for (const t of [...ytTracks, ...audiusTracks, ...itunesTracks]) {
+    if (!t || seen.has(t.id)) continue;
+    seen.add(t.id);
+    deduped.push(t);
+  }
+
+  const ranked = deduped
+    .map((track, idx) => ({
+      track,
+      idx,
+      artistScore: matchArtistScore(track),
+      tamilScore: allowTamilSort ? scoreTamilRelevance(track) : 0
+    }))
+    .sort((a, b) =>
+      b.artistScore - a.artistScore ||
+      b.tamilScore - a.tamilScore ||
+      a.idx - b.idx
+    )
+    .map((entry) => entry.track);
+
+  const artwork = (ranked.find((t) => t.artwork_url) || {}).artwork_url || "";
+  const payload = {
+    artist: cleanName,
+    artwork_url: artwork,
+    tracks: ranked,
+    counts: {
+      total: ranked.length,
+      youtube: ranked.filter((t) => t.source === "youtube").length,
+      audius: ranked.filter((t) => t.source === "audius").length,
+      itunes: ranked.filter((t) => t.source === "itunes").length
+    },
+    providers: {
+      youtube: ytRes.status === "fulfilled"
+        ? (ytRes.value.disabled ? { status: "disabled", error: ytRes.value.error } : { status: "ok", count: ytTracks.length })
+        : { status: "error", error: ytRes.reason ? ytRes.reason.message : "YouTube failed." },
+      audius: audiusRes.status === "fulfilled"
+        ? { status: "ok", count: audiusTracks.length }
+        : { status: "error", error: audiusRes.reason ? audiusRes.reason.message : "Audius failed." },
+      itunes: itunesRes.status === "fulfilled"
+        ? { status: "ok", count: itunesTracks.length }
+        : { status: "error", error: itunesRes.reason ? itunesRes.reason.message : "iTunes failed." }
+    }
+  };
+
+  if (ranked.length) {
+    writeCache(cacheKey, "artist", payload, Math.min(CACHE_TTL_MS, 12 * 60 * 60 * 1000));
+    try { db.upsertTracks(ranked); } catch { /* ignore */ }
+  }
+  return { ...payload, cached: false };
+}
+
 module.exports = Object.freeze({
   unifiedSearch,
   getTrendingTracks,
+  getArtistTracks,
   getRelatedWithFallback,
   fetchLyrics,
   cleanYoutubeTitleForLyrics,

@@ -1047,7 +1047,7 @@ function updateMediaSession(track) {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   try {
     if (!track || track.source === "youtube") {
-      navigator.mediaSession.playbackState = state.isPlaying ? "playing" : "paused";
+      navigator.mediaSession.playbackState = !track ? "none" : (state.isPlaying ? "playing" : "paused");
       return;
     }
     const artwork = [];

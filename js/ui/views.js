@@ -1,9 +1,11 @@
-import { state, emit } from "../store.js";
+import { state, emit, findFollowedArtist } from "../store.js";
 import { api } from "../api-client.js";
 import {
   el, svgIcon, ICONS, setArtwork, createYoutubeTrackFromUrl,
-  normalizeTrack, showToast, openConfirmModal, debounce, safeHttpsUrl
+  normalizeTrack, showToast, openConfirmModal, debounce, safeHttpsUrl,
+  isBackgroundSafeTrack
 } from "../utils.js";
+import { TAMIL_ARTISTS, artistInitials, artistGradient } from "../artists-data.js";
 import { playTrack, clearCurrentIfLocalDeleted } from "../player.js";
 import {
   createTrackCard, createTrackRow, createSkeletonShelf,
@@ -88,13 +90,64 @@ function buildCardShelf(tracks, options = {}) {
   return shelf;
 }
 
-// --- HOME VIEW ---
+function trackIdsSignature(list) {
+  return (list || []).map((t) => `${t.id}:${Math.round(t.progressSec || 0)}`).join(",");
+}
+
+// --- ARTIST AVATAR HELPERS ---
+function buildArtistAvatar(name, artworkUrl = "", sizeClass = "") {
+  const avatar = el("div", `artist-avatar-circle ${sizeClass}`.trim());
+  avatar.style.background = artistGradient(name);
+  const safe = safeHttpsUrl(artworkUrl);
+  if (safe) {
+    setArtwork(avatar, safe);
+  } else {
+    avatar.append(el("span", "artist-initials", artistInitials(name)));
+  }
+  return avatar;
+}
+
+function buildTamilArtistsShelf() {
+  const shelf = el("div", "artist-shelf");
+  for (const artist of TAMIL_ARTISTS) {
+    const btn = el("button", "artist-shelf-card");
+    btn.type = "button";
+    btn.setAttribute("aria-label", `Open ${artist.name} songs`);
+    btn.append(
+      buildArtistAvatar(artist.name, "", "is-shelf"),
+      el("span", "artist-shelf-name", artist.name),
+      el("span", "artist-shelf-tag", artist.tag)
+    );
+    btn.addEventListener("click", () => openArtistProfile(artist.name));
+    shelf.append(btn);
+  }
+  return shelf;
+}
+
+// --- HOME VIEW (SWR instant <100ms render) ---
 export async function loadHomeFeed() {
-  state.homeLoading = true;
+  const cached = api.getCachedHome();
+  const prevSig = state.homeData ? `${trackIdsSignature(state.homeData.trending)}|${trackIdsSignature(state.homeData.continueListening)}|${trackIdsSignature(state.homeData.recentlyPlayed)}` : "";
+
+  if (cached && !state.homeData) {
+    state.homeData = {
+      continueListening: (cached.continueListening || []).map(normalizeTrack).filter(Boolean),
+      recentlyPlayed: (cached.recentlyPlayed || []).map(normalizeTrack).filter(Boolean),
+      mostPlayed: (cached.mostPlayed || []).map(normalizeTrack).filter(Boolean),
+      recommended: (cached.recommended || []).map(normalizeTrack).filter(Boolean),
+      trending: (cached.trending || []).map(normalizeTrack).filter(Boolean),
+      trendingMeta: cached.trendingMeta || null
+    };
+    state.trending = state.homeData.trending;
+  }
+
+  state.homeLoading = !state.homeData;
+  // Always paint cached Home view immediately when switching back to Home, then skip redundant re-render if unchanged
   if (state.view === "home") renderCurrentView();
+
   try {
     const data = await api.home();
-    state.homeData = {
+    const nextHome = {
       continueListening: (data.continueListening || []).map(normalizeTrack).filter(Boolean),
       recentlyPlayed: (data.recentlyPlayed || []).map(normalizeTrack).filter(Boolean),
       mostPlayed: (data.mostPlayed || []).map(normalizeTrack).filter(Boolean),
@@ -102,15 +155,25 @@ export async function loadHomeFeed() {
       trending: (data.trending || []).map(normalizeTrack).filter(Boolean),
       trendingMeta: data.trendingMeta || null
     };
-    state.trending = state.homeData.trending;
+    const nextSig = `${trackIdsSignature(nextHome.trending)}|${trackIdsSignature(nextHome.continueListening)}|${trackIdsSignature(nextHome.recentlyPlayed)}`;
+    state.homeData = nextHome;
+    state.trending = nextHome.trending;
+    if (state.view === "home" && (state.homeLoading || nextSig !== prevSig)) {
+      state.homeLoading = false;
+      renderCurrentView();
+      return;
+    }
   } catch (err) {
-    state.homeData = {
-      continueListening: [], recentlyPlayed: [], mostPlayed: [], recommended: [], trending: [],
-      error: err.message
-    };
+    if (!state.homeData) {
+      state.homeData = {
+        continueListening: [], recentlyPlayed: [], mostPlayed: [], recommended: [], trending: [],
+        error: err.message
+      };
+    }
   } finally {
+    const wasLoading = state.homeLoading;
     state.homeLoading = false;
-    if (state.view === "home") renderCurrentView();
+    if (wasLoading && state.view === "home") renderCurrentView();
   }
 }
 
@@ -125,10 +188,19 @@ function renderHomeView() {
   hero.append(heroCopy);
   wrap.append(hero);
 
+  // Prominent Tamil Artists circular avatar shelf
+  const seeAllArtists = el("button", "section-link-btn", "See all");
+  seeAllArtists.type = "button";
+  seeAllArtists.addEventListener("click", () => activateView("artists"));
+  wrap.append(buildSection(
+    "Tamil Artists",
+    buildTamilArtistsShelf(),
+    { subtitle: "Tap any composer or singer to play their hits.", action: seeAllArtists }
+  ));
+
   if (state.homeLoading && !state.homeData) {
     wrap.append(
-      buildSection("Continue Listening", createSkeletonShelf(4)),
-      buildSection("Trending Full Tracks", createSkeletonShelf(4))
+      buildSection("Trending Tamil Hits", createSkeletonShelf(4))
     );
     mainEl.replaceChildren(wrap);
     return;
@@ -201,19 +273,38 @@ function renderHomeView() {
   mainEl.replaceChildren(wrap);
 }
 
-// --- EXPLORE VIEW ---
+// --- EXPLORE VIEW (SWR instant render + BG Play filter) ---
 export async function loadExplore() {
-  state.exploreLoading = true;
+  const cached = api.getCachedTrending();
+  const prevSig = trackIdsSignature(state.trending);
+  if (cached && !state.trending.length) {
+    state.trending = (cached.tracks || []).map(normalizeTrack).filter(Boolean);
+    state.trendingWarning = cached.warning || "";
+  }
+
+  state.exploreLoading = !state.trending.length;
+  // Always paint cached Explore view immediately when switching back to Explore
   if (state.view === "explore") renderCurrentView();
+
   try {
     const res = await api.trending();
-    state.trending = (res.tracks || []).map(normalizeTrack).filter(Boolean);
+    const nextTracks = (res.tracks || []).map(normalizeTrack).filter(Boolean);
+    const nextSig = trackIdsSignature(nextTracks);
+    state.trending = nextTracks;
     state.trendingWarning = res.warning || "";
+    if (state.view === "explore" && (state.exploreLoading || nextSig !== prevSig)) {
+      state.exploreLoading = false;
+      renderCurrentView();
+      return;
+    }
   } catch (err) {
-    state.trendingWarning = err.message || "Could not load trending tracks.";
+    if (!state.trending.length) {
+      state.trendingWarning = err.message || "Could not load trending tracks.";
+    }
   } finally {
+    const wasLoading = state.exploreLoading;
     state.exploreLoading = false;
-    if (state.view === "explore") renderCurrentView();
+    if (wasLoading && state.view === "explore") renderCurrentView();
   }
 }
 
@@ -225,28 +316,300 @@ function renderExploreView() {
     buildYoutubeLinkBar()
   );
 
+  // Filter chips including Background-Safe Only
+  const chips = el("div", "chip-row");
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Filter explore tracks");
+  for (const [id, label] of [["all", "All"], ["bg_safe", "Background-Safe Only"], ["youtube", "YouTube Full"], ["full", "Full Tracks"]]) {
+    const chip = el("button", `filter-chip${state.exploreFilter === id ? " is-selected" : ""}`, label);
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(state.exploreFilter === id));
+    chip.addEventListener("click", () => {
+      state.exploreFilter = id;
+      renderExploreView();
+    });
+    chips.append(chip);
+  }
+  wrap.append(chips);
+
   if (state.trendingWarning) {
     wrap.append(el("div", "notice-banner", state.trendingWarning));
   }
 
+  const filtered = state.trending.filter((track) => {
+    if (state.exploreFilter === "bg_safe") return isBackgroundSafeTrack(track);
+    if (state.exploreFilter === "youtube") return track.source === "youtube";
+    if (state.exploreFilter === "full") return track.kind === "full";
+    return true;
+  });
+
   if (state.exploreLoading && !state.trending.length) {
     wrap.append(buildSection("Trending Full Tracks", createSkeletonShelf(8)));
-  } else if (state.trending.length) {
+  } else if (filtered.length) {
     const grid = el("div", "media-grid");
-    for (const track of state.trending) {
-      const card = createTrackCard(track, state.trending, { autoQueueRelated: true });
+    for (const track of filtered) {
+      const card = createTrackCard(track, filtered, { autoQueueRelated: true });
       if (card) grid.append(card);
     }
     wrap.append(buildSection("Trending Tamil Hits", grid, { subtitle: "Top Tamil & full-length songs updated automatically." }));
   } else {
     wrap.append(buildEmptyState(
-      "No trending tracks right now",
-      "Try searching for any song or pasting a YouTube link above.",
+      state.exploreFilter !== "all" ? "No tracks match this filter" : "No trending tracks right now",
+      state.exploreFilter !== "all" ? "Try switching back to All." : "Try searching for any song or pasting a YouTube link above.",
       ICONS.explore
     ));
   }
 
   mainEl.replaceChildren(wrap);
+}
+
+// --- TAMIL ARTISTS DIRECTORY VIEW ---
+function renderArtistsDirectoryView() {
+  const wrap = el("div", "view-container");
+  wrap.append(
+    el("p", "eyebrow", "COMPOSERS & SINGERS"),
+    el("h1", "view-title", "Tamil Artists")
+  );
+
+  // Filter / Jump-to-any-artist bar
+  const form = el("form", "artist-filter-form");
+  form.noValidate = true;
+  const input = document.createElement("input");
+  input.type = "search";
+  input.className = "inline-filter-input";
+  input.placeholder = "Filter directory or type any artist name…";
+  input.value = state.artistSearchFilter || "";
+  input.setAttribute("aria-label", "Filter or open any artist");
+
+  const goBtn = el("button", "button button-primary", "Open Artist");
+  goBtn.type = "submit";
+  form.append(input, goBtn);
+
+  const grid = el("div", "artist-dir-grid");
+  const paintGrid = () => {
+    grid.replaceChildren();
+    const q = String(state.artistSearchFilter || "").trim().toLocaleLowerCase();
+    const matches = TAMIL_ARTISTS.filter((a) => !q || a.name.toLocaleLowerCase().includes(q) || a.tag.toLocaleLowerCase().includes(q));
+    if (!matches.length && q) {
+      const customCard = el("article", "artist-card");
+      const openBtn = el("button", "artist-open-trigger");
+      openBtn.type = "button";
+      openBtn.append(
+        buildArtistAvatar(state.artistSearchFilter.trim()),
+        el("h3", "artist-card-name", state.artistSearchFilter.trim()),
+        el("span", "artist-card-tag", "Search artist songs")
+      );
+      openBtn.addEventListener("click", () => openArtistProfile(state.artistSearchFilter.trim()));
+      customCard.append(openBtn);
+      grid.append(customCard);
+      return;
+    }
+    for (const artist of matches) {
+      const card = el("article", "artist-card");
+      const followed = Boolean(findFollowedArtist(artist.name));
+      const openBtn = el("button", "artist-open-trigger");
+      openBtn.type = "button";
+      openBtn.append(
+        buildArtistAvatar(artist.name),
+        el("h3", "artist-card-name", artist.name),
+        el("span", "artist-card-tag", artist.tag)
+      );
+      openBtn.addEventListener("click", () => openArtistProfile(artist.name));
+
+      const followBtn = el("button", `card-secondary-button artist-follow-pill${followed ? " is-following" : ""}`, followed ? "Following" : "Follow");
+      followBtn.type = "button";
+      followBtn.addEventListener("click", async () => {
+        await toggleFollowArtist(artist.name, "general", "");
+        if (state.view === "artists") paintGrid();
+      });
+
+      card.append(openBtn, followBtn);
+      grid.append(card);
+    }
+  };
+
+  input.addEventListener("input", () => {
+    state.artistSearchFilter = input.value;
+    paintGrid();
+  });
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const chosen = input.value.trim();
+    if (chosen) openArtistProfile(chosen);
+  });
+
+  paintGrid();
+  wrap.append(form, grid);
+  mainEl.replaceChildren(wrap);
+}
+
+// --- DEDICATED ARTIST PROFILE VIEW ---
+let artistAbort = null;
+
+export async function openArtistProfile(rawName) {
+  const name = String(rawName || "").trim();
+  if (!name) return;
+  if (artistAbort) artistAbort.abort();
+
+  state.activeArtistName = name;
+  state.artistFilter = "all";
+  state.view = "artist";
+  emit("view");
+
+  const cached = api.getCachedArtist(name);
+  if (cached) {
+    state.artistData = {
+      ...cached,
+      tracks: (cached.tracks || []).map(normalizeTrack).filter(Boolean)
+    };
+    state.artistLoading = false;
+    renderArtistProfileView();
+  } else {
+    state.artistData = null;
+    state.artistLoading = true;
+    renderArtistProfileView();
+  }
+
+  const controller = new AbortController();
+  artistAbort = controller;
+  try {
+    const res = await api.artist(name, { signal: controller.signal });
+    if (controller.signal.aborted || state.activeArtistName !== name) return;
+    const tracks = (res.tracks || []).map(normalizeTrack).filter(Boolean);
+    const prevSig = state.artistData ? trackIdsSignature(state.artistData.tracks) : "";
+    const nextSig = trackIdsSignature(tracks);
+    state.artistData = { ...res, tracks };
+    state.artistLoading = false;
+    if (state.view === "artist" && (prevSig !== nextSig || !cached)) {
+      renderArtistProfileView();
+    }
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    state.artistLoading = false;
+    if (!state.artistData && state.view === "artist") {
+      state.artistData = { artist: name, tracks: [], error: err.message || "Could not load artist songs." };
+      renderArtistProfileView();
+    }
+  }
+}
+
+function renderArtistProfileView() {
+  const wrap = el("div", "view-container");
+  const name = state.activeArtistName || (state.artistData && state.artistData.artist) || "Artist";
+  const data = state.artistData;
+  const allTracks = data ? (data.tracks || []) : [];
+
+  const backBtn = el("button", "card-secondary-button artist-back-btn", "← All Artists");
+  backBtn.type = "button";
+  backBtn.addEventListener("click", () => activateView("artists"));
+  wrap.append(backBtn);
+
+  // Artist Hero Header (Coral & White theme)
+  const hero = el("section", "artist-profile-hero");
+  const avatar = buildArtistAvatar(name, data ? data.artwork_url : "", "is-hero");
+  const info = el("div", "artist-profile-info");
+  info.append(
+    el("p", "eyebrow", "ARTIST"),
+    el("h1", "view-title artist-profile-title", name),
+    el("p", "artist-profile-sub", state.artistLoading && !allTracks.length
+      ? "Loading songs…"
+      : `${allTracks.length} ${allTracks.length === 1 ? "song" : "songs"} found`)
+  );
+
+  const actions = el("div", "artist-profile-actions");
+  const playAllBtn = el("button", "button button-primary", "▶ Play All");
+  playAllBtn.type = "button";
+  playAllBtn.disabled = !allTracks.length;
+  playAllBtn.addEventListener("click", () => {
+    const filtered = getFilteredArtistTracks(allTracks);
+    if (filtered.length) playTrack(filtered[0], filtered, { autoQueueRelated: false });
+  });
+
+  const shuffleBtn = el("button", "button button-quiet", "Shuffle");
+  shuffleBtn.type = "button";
+  shuffleBtn.disabled = !allTracks.length;
+  shuffleBtn.addEventListener("click", () => {
+    const filtered = getFilteredArtistTracks(allTracks);
+    if (!filtered.length) return;
+    const shuffled = filtered.slice();
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    playTrack(shuffled[0], shuffled, { autoQueueRelated: false });
+  });
+
+  const followed = Boolean(findFollowedArtist(name));
+  const followBtn = el("button", `button ${followed ? "button-primary" : "button-quiet"}`, followed ? "Following" : "Follow");
+  followBtn.type = "button";
+  followBtn.addEventListener("click", async () => {
+    await toggleFollowArtist(name, "artist", data ? data.artwork_url || "" : "");
+    if (state.view === "artist") renderArtistProfileView();
+  });
+
+  actions.append(playAllBtn, shuffleBtn, followBtn);
+  info.append(actions);
+  hero.append(avatar, info);
+  wrap.append(hero);
+
+  // Filter chips
+  const chips = el("div", "chip-row");
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Filter artist songs");
+  for (const [id, label] of [
+    ["all", "All"],
+    ["bg_safe", "BG Play / Full"],
+    ["youtube", "YouTube Full"],
+    ["preview", "30s Previews"]
+  ]) {
+    const chip = el("button", `filter-chip${state.artistFilter === id ? " is-selected" : ""}`, label);
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(state.artistFilter === id));
+    chip.addEventListener("click", () => {
+      state.artistFilter = id;
+      renderArtistProfileView();
+    });
+    chips.append(chip);
+  }
+  wrap.append(chips);
+
+  if (data && data.error) {
+    wrap.append(el("div", "notice-banner is-error", data.error));
+  }
+
+  if (state.artistLoading && !allTracks.length) {
+    wrap.append(createSkeletonShelf(6));
+    mainEl.replaceChildren(wrap);
+    return;
+  }
+
+  const filtered = getFilteredArtistTracks(allTracks);
+  if (!filtered.length) {
+    wrap.append(buildEmptyState(
+      "No matching songs for this filter",
+      state.artistFilter !== "all" ? "Switch back to All to see every track." : `Try searching "${name}" above.`,
+      ICONS.music
+    ));
+    mainEl.replaceChildren(wrap);
+    return;
+  }
+
+  const list = el("div", "track-list");
+  for (const track of filtered) {
+    const row = createTrackRow(track, filtered, { autoQueueRelated: false });
+    if (row) list.append(row);
+  }
+  wrap.append(list);
+  mainEl.replaceChildren(wrap);
+}
+
+function getFilteredArtistTracks(tracks) {
+  return (tracks || []).filter((track) => {
+    if (state.artistFilter === "bg_safe") return isBackgroundSafeTrack(track);
+    if (state.artistFilter === "youtube") return track.source === "youtube";
+    if (state.artistFilter === "preview") return track.kind === "preview";
+    return true;
+  });
 }
 
 // --- SEARCH VIEW ---
@@ -270,6 +633,7 @@ function renderSearchView() {
   chips.setAttribute("aria-label", "Filter search results by source");
   const filterDefs = [
     ["all", "All"],
+    ["bg_safe", "Background-Safe Only"],
     ["youtube", "YouTube Full"],
     ["full", "Full Tracks"],
     ["preview", "30s Previews"]
@@ -329,6 +693,7 @@ function renderSearchView() {
   }
 
   const filtered = state.searchResults.filter((track) => {
+    if (state.searchSource === "bg_safe") return isBackgroundSafeTrack(track);
     if (state.searchSource === "youtube") return track.source === "youtube";
     if (state.searchSource === "full") return track.kind === "full";
     if (state.searchSource === "preview") return track.kind === "preview";
@@ -753,13 +1118,13 @@ function renderArtistsTab(container) {
 
     const name = el("h3", "artist-card-name", artist.artist_name);
     const actions = el("div", "artist-card-actions");
-    const searchBtn = el("button", "button button-quiet", "Search songs");
-    searchBtn.type = "button";
-    searchBtn.addEventListener("click", () => runSearchQuery(artist.artist_name));
+    const openBtn = el("button", "button button-quiet", "View songs");
+    openBtn.type = "button";
+    openBtn.addEventListener("click", () => openArtistProfile(artist.artist_name));
     const unfollowBtn = el("button", "card-secondary-button is-danger-text", "Unfollow");
     unfollowBtn.type = "button";
     unfollowBtn.addEventListener("click", () => toggleFollowArtist(artist.artist_name, artist.source));
-    actions.append(searchBtn, unfollowBtn);
+    actions.append(openBtn, unfollowBtn);
     card.append(avatar, name, actions);
     grid.append(card);
   }
@@ -925,6 +1290,8 @@ export function renderCurrentView() {
   if (!mainEl) return;
   if (state.view === "home") renderHomeView();
   else if (state.view === "explore") renderExploreView();
+  else if (state.view === "artists") renderArtistsDirectoryView();
+  else if (state.view === "artist") renderArtistProfileView();
   else if (state.view === "search") renderSearchView();
   else if (state.view === "history") renderHistoryView();
   else if (state.view === "library") renderLibraryView();

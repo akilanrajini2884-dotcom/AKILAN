@@ -209,6 +209,7 @@ function syncTrackUI() {
   // Now Playing
   refs.npTitle.textContent = t ? t.title : "Nothing playing yet";
   refs.npArtist.textContent = t ? t.artist : "Pick a track to start listening";
+  refs.npArtist.disabled = !t || !t.artist || t.artist === "Local audio" || t.artist === "Unknown artist" || t.artist === "YouTube";
   setArtwork(refs.npArt, t ? t.artwork : "");
   if (refs.vinylDisc) refs.vinylDisc.hidden = isYt;
   refs.npArt.hidden = isYt;
@@ -849,6 +850,12 @@ export function initNowPlayingAndSettings() {
   wireGestures();
 
   // Action buttons
+  refs.npArtist.addEventListener("click", () => {
+    const t = state.currentTrack;
+    if (!t || !t.artist || t.artist === "Local audio" || t.artist === "Unknown artist" || t.artist === "YouTube") return;
+    closeNowPlaying();
+    document.dispatchEvent(new CustomEvent("amw:open-artist", { detail: { name: t.artist } }));
+  });
   refs.npLikeBtn.addEventListener("click", () => state.currentTrack && toggleReaction(state.currentTrack, "like"));
   refs.npDislikeBtn.addEventListener("click", () => state.currentTrack && toggleReaction(state.currentTrack, "dislike"));
   refs.npLaterBtn.addEventListener("click", () => state.currentTrack && toggleWatchLater(state.currentTrack));

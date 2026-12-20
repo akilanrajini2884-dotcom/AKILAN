@@ -9,7 +9,10 @@ const KEYS = Object.freeze({
   followedArtists: "amw-followed-artists-v1",
   settings: "amw-settings-v1",
   seededFromServer: "amw-seeded-from-server-v1",
-  legacyMigrated: "pulse-music-migrated-v1"
+  legacyMigrated: "pulse-music-migrated-v1",
+  swrHome: "amw-swr-home-v1",
+  swrTrending: "amw-swr-trending-v1",
+  swrArtists: "amw-swr-artists-v1"
 });
 
 const OLD_KEYS = Object.freeze({
@@ -716,4 +719,43 @@ export function exportAllData() {
     followed_artists: listFollowedArtists(),
     settings: getSettings()
   };
+}
+
+// --- Stale-While-Revalidate Client Cache (instant <100ms render on mobile) ---
+export function getSwrHome() {
+  const cached = readJson(KEYS.swrHome, null);
+  return cached && cached.data ? cached : null;
+}
+
+export function setSwrHome(data) {
+  if (!data) return;
+  writeJson(KEYS.swrHome, { ts: Date.now(), data });
+}
+
+export function getSwrTrending() {
+  const cached = readJson(KEYS.swrTrending, null);
+  return cached && Array.isArray(cached.tracks) ? cached : null;
+}
+
+export function setSwrTrending(tracks, meta = null) {
+  if (!Array.isArray(tracks)) return;
+  writeJson(KEYS.swrTrending, { ts: Date.now(), tracks: tracks.slice(0, 24), meta });
+}
+
+export function getSwrArtist(artistName) {
+  const key = normalizeQuery(artistName);
+  if (!key) return null;
+  const map = readJson(KEYS.swrArtists, {});
+  const entry = map && typeof map === "object" ? map[key] : null;
+  return entry && entry.data ? entry : null;
+}
+
+export function setSwrArtist(artistName, data) {
+  const key = normalizeQuery(artistName);
+  if (!key || !data) return;
+  const raw = readJson(KEYS.swrArtists, {});
+  const map = raw && typeof raw === "object" ? raw : {};
+  map[key] = { ts: Date.now(), data };
+  const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 12);
+  writeJson(KEYS.swrArtists, Object.fromEntries(entries));
 }

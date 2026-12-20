@@ -4,6 +4,12 @@ const db = require("../db");
 
 const router = express.Router();
 
+// Never edge-cache per-user library/history/settings/health responses
+router.use((req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
+
 function parsePositiveId(value) {
   const num = Number.parseInt(String(value || ""), 10);
   return Number.isInteger(num) && num > 0 && String(num) === String(value).trim() ? num : null;
@@ -41,6 +47,7 @@ function dateBucketLabel(isoString) {
 
 // --- Health ---
 router.get("/health", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     app: "Akilan Music World",
     status: "ok",
@@ -55,6 +62,7 @@ router.get("/health", (req, res) => {
 
 // --- Bootstrap (single fast hydration call) ---
 router.get("/bootstrap", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     res.json({
       serverless: config.IS_SERVERLESS,

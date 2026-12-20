@@ -104,24 +104,65 @@ export const api = {
       const res = await apiRequest("/api/trending");
       trending = ((res && res.tracks) || []).filter((t) => t && !disliked.has(t.id));
       trendingMeta = { source: res.source, cached: res.cached, warning: res.warning };
+      if (trending.length) localStore.setSwrTrending(res.tracks || [], trendingMeta);
     } catch {
-      trending = [];
-      trendingMeta = { warning: "Trending songs are temporarily unavailable." };
+      const cached = localStore.getSwrTrending();
+      trending = cached ? cached.tracks.filter((t) => t && !disliked.has(t.id)) : [];
+      trendingMeta = cached ? cached.meta : { warning: "Trending songs are temporarily unavailable." };
     }
-    return {
-      ...feed,
-      trending,
-      trendingMeta
-    };
+    const payload = { ...feed, trending, trendingMeta };
+    localStore.setSwrHome(payload);
+    return payload;
   },
 
   async trending() {
     const disliked = localStore.getDislikedIdSet();
     const res = await apiRequest("/api/trending");
+    if (res && Array.isArray(res.tracks) && res.tracks.length) {
+      localStore.setSwrTrending(res.tracks, { source: res.source, cached: res.cached, warning: res.warning });
+    }
     return {
       ...res,
       tracks: ((res && res.tracks) || []).filter((t) => t && !disliked.has(t.id))
     };
+  },
+
+  async artist(artistName, { signal } = {}) {
+    const params = new URLSearchParams({ name: String(artistName || "").trim() });
+    const res = await apiRequest(`/api/artist?${params}`, { signal });
+    if (res && Array.isArray(res.tracks) && res.tracks.length) {
+      localStore.setSwrArtist(artistName, res);
+    }
+    return res;
+  },
+
+  getCachedHome() {
+    const cached = localStore.getSwrHome();
+    const feed = localStore.getHomeFeed();
+    const disliked = localStore.getDislikedIdSet();
+    const trendingCached = localStore.getSwrTrending();
+    const trending = ((cached?.data?.trending || trendingCached?.tracks) || []).filter((t) => t && !disliked.has(t.id));
+    if (!cached && !trending.length && !feed.continueListening.length && !feed.recentlyPlayed.length) return null;
+    return {
+      ...feed,
+      trending,
+      trendingMeta: cached?.data?.trendingMeta || trendingCached?.meta || null
+    };
+  },
+
+  getCachedTrending() {
+    const cached = localStore.getSwrTrending();
+    if (!cached) return null;
+    const disliked = localStore.getDislikedIdSet();
+    return {
+      tracks: cached.tracks.filter((t) => t && !disliked.has(t.id)),
+      warning: cached.meta?.warning || ""
+    };
+  },
+
+  getCachedArtist(artistName) {
+    const cached = localStore.getSwrArtist(artistName);
+    return cached ? cached.data : null;
   },
 
   async related(trackOrId, limit = 12) {

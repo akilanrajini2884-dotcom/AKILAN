@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v3";
+const CACHE_VERSION = "v4";
 const CACHE_NAME = `akilan-music-world-${CACHE_VERSION}`;
 const APP_SHELL = [
   "./",
@@ -6,6 +6,7 @@ const APP_SHELL = [
   "./manifest.json",
   "./css/styles.css",
   "./js/utils.js",
+  "./js/artists-data.js",
   "./js/local-store.js",
   "./js/api-client.js",
   "./js/store.js",
@@ -80,21 +81,31 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (shouldBypassCache(request)) return;
 
+  // Cache-First with silent background revalidation (stale-while-revalidate) for instant mobile shell loads
   event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response && response.ok && response.status === 200 && response.type === "basic") {
-          const clone = response.clone();
-          caches.open(CACHE_NAME)
-            .then((cache) => cache.put(request, clone))
-            .catch(() => {});
-        }
-        return response;
-      })
-      .catch(() => caches.match(request).then((cached) => {
-        if (cached) return cached;
+    caches.match(request).then((cached) => {
+      const networkFetch = fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.status === 200 && response.type === "basic") {
+            const clone = response.clone();
+            caches.open(CACHE_NAME)
+              .then((cache) => cache.put(request, clone))
+              .catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+
+      return networkFetch.then((response) => {
+        if (response) return response;
         if (request.mode === "navigate") return caches.match("./index.html");
         return Response.error();
-      }))
+      });
+    })
   );
 });

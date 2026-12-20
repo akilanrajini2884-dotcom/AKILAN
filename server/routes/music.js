@@ -1,10 +1,16 @@
 const express = require("express");
 const rateLimit = require("express-rate-limit");
+const config = require("../config");
 const db = require("../db");
 const providers = require("../services/musicProviders");
 
 const router = express.Router();
 const ALLOWED_SOURCES = new Set(["all", "youtube", "audius", "itunes"]);
+const EDGE_CACHE_HEADER = "public, s-maxage=300, stale-while-revalidate=900";
+
+function setPublicEdgeCache(res) {
+  res.setHeader("Cache-Control", EDGE_CACHE_HEADER);
+}
 
 const upstreamLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -40,6 +46,26 @@ router.get("/search", upstreamLimiter, async (req, res, next) => {
       try { db.recordSearch(rawQuery); } catch { /* ignore history write failures */ }
     }
 
+    setPublicEdgeCache(res);
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/artist", upstreamLimiter, async (req, res, next) => {
+  try {
+    const rawName = typeof req.query.name === "string" ? req.query.name.trim() : "";
+    if (!rawName) {
+      res.status(400).json({ error: "Query parameter 'name' is required." });
+      return;
+    }
+    if (rawName.length > 120) {
+      res.status(400).json({ error: "Artist name must be 120 characters or fewer." });
+      return;
+    }
+    const result = await providers.getArtistTracks(rawName);
+    setPublicEdgeCache(res);
     res.json(result);
   } catch (error) {
     next(error);
@@ -64,6 +90,7 @@ router.get("/lyrics", upstreamLimiter, async (req, res, next) => {
     const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(rawDuration, 86400) : 0;
 
     const lyrics = await providers.fetchLyrics({ title, artist, album, duration, source });
+    setPublicEdgeCache(res);
     res.json(lyrics);
   } catch (error) {
     res.status(502).json({
@@ -79,6 +106,7 @@ router.get("/trending", upstreamLimiter, async (req, res, next) => {
     const trending = await providers.getTrendingTracks();
     const disliked = db.getDislikedTrackIds();
     const filtered = trending.tracks.filter((track) => !disliked.has(track.id));
+    setPublicEdgeCache(res);
     res.json({
       ...trending,
       tracks: filtered
@@ -103,6 +131,11 @@ router.get("/home", async (req, res, next) => {
     const feed = db.getHomeFeedData();
     const trending = await providers.getTrendingTracks();
     const disliked = db.getDislikedTrackIds();
+    if (config.IS_SERVERLESS) {
+      setPublicEdgeCache(res);
+    } else {
+      res.setHeader("Cache-Control", "no-store");
+    }
     res.json({
       continueListening: feed.continueListening,
       recentlyPlayed: feed.recentlyPlayed,
@@ -137,6 +170,7 @@ router.get("/related", async (req, res, next) => {
       res.status(404).json({ error: "Track not found in library cache." });
       return;
     }
+    setPublicEdgeCache(res);
     res.json(result);
   } catch (error) {
     next(error);

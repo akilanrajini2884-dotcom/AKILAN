@@ -28,7 +28,7 @@
           </button>
           <a class="brand" id="brand-home-link" href="./index.html" aria-label="Akilan Music World home">
             <span class="brand-mark" aria-hidden="true">
-              <img src="./assets/icons/icon-192.png" alt="" width="32" height="32">
+              <img src="./assets/icons/icon-192.png" alt="" width="32" height="32" decoding="async">
             </span>
             <span class="brand-wordmark">Akilan <span class="brand-light">Music World</span></span>
           </a>
@@ -81,6 +81,10 @@
           <button class="sidebar-link" type="button" data-nav-view="explore" title="Explore">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m15.5 8.5-2.2 5-5 2.2 2.2-5z"></path></svg>
             <span class="sidebar-label">Explore</span>
+          </button>
+          <button class="sidebar-link" type="button" data-nav-view="artists" title="Artists">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.5" cy="8.5" r="3.5"></circle><path d="M3 19.5c0-3 2.9-5 6.5-5s6.5 2 6.5 5"></path><circle cx="17.5" cy="9.5" r="2.3"></circle><path d="M16 14.5c2.7.2 5 1.8 5 4.5"></path></svg>
+            <span class="sidebar-label">Artists</span>
           </button>
           <button class="sidebar-link" type="button" data-nav-view="search" title="Search">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg>
@@ -157,22 +161,26 @@
         </div>
       </footer>
 
-      <!-- Mobile Sticky Bottom Navigation (4 crisp tabs) -->
+      <!-- Mobile Sticky Bottom Navigation (5 crisp tabs) -->
       <nav class="bottom-nav" aria-label="Mobile navigation">
         <button class="bottom-nav-btn is-active" type="button" data-nav-view="home">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"></path></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"></path></svg>
           <span>Home</span>
         </button>
+        <button class="bottom-nav-btn" type="button" data-nav-view="artists">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.5" cy="8.5" r="3.5"></circle><path d="M3 19.5c0-3 2.9-5 6.5-5s6.5 2 6.5 5"></path><circle cx="17.5" cy="9.5" r="2.3"></circle><path d="M16 14.5c2.7.2 5 1.8 5 4.5"></path></svg>
+          <span>Artists</span>
+        </button>
         <button class="bottom-nav-btn" type="button" data-nav-view="search">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path></svg>
           <span>Search</span>
         </button>
         <button class="bottom-nav-btn" type="button" data-nav-view="history">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3.5 2"></path></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3.5 2"></path></svg>
           <span>History</span>
         </button>
         <button class="bottom-nav-btn" type="button" data-nav-view="library">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6v12M9 4v16M14 8l6 2v8l-6-2z"></path></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6v12M9 4v16M14 8l6 2v8l-6-2z"></path></svg>
           <span>Library</span>
         </button>
       </nav>
@@ -214,9 +222,9 @@
             <div class="np-coral-panel" id="np-coral-panel">
               <div class="np-track-info">
                 <h2 id="np-title">Nothing playing yet</h2>
-                <p id="np-artist">Pick a track to start listening</p>
+                <p><button class="np-artist-btn" id="np-artist" type="button" disabled>Pick a track to start listening</button></p>
                 <p class="playback-status" id="np-status" role="status" aria-live="polite"></p>
-                <p class="np-yt-fg-note" id="np-yt-fg-note" hidden>Background play works on Audius &amp; My Music; official YouTube embeds play in foreground.</p>
+                <p class="np-yt-fg-note" id="np-yt-fg-note" hidden>Switch to Audius / My Music for lock-screen playback — YouTube plays in foreground.</p>
               </div>
 
               <div class="np-media-stage" id="np-media-stage">

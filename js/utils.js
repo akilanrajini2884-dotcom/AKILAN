@@ -286,6 +286,7 @@ export function setArtwork(container, artworkUrl) {
   img.src = safe;
   img.alt = "";
   img.loading = "lazy";
+  img.decoding = "async";
   img.referrerPolicy = "no-referrer";
   img.addEventListener("error", () => {
     if (img.parentElement === container) {
@@ -297,9 +298,13 @@ export function setArtwork(container, artworkUrl) {
 
 export function sourceBadgeInfo(track) {
   if (track.source === "youtube") return { text: "Full Song • YouTube", className: "badge-youtube" };
-  if (track.source === "local") return { text: "Local Audio", className: "badge-full" };
-  if (track.source === "audius") return { text: "Full Track", className: "badge-full" };
+  if (track.source === "local") return { text: "Local • BG Play", className: "badge-full badge-bg-play" };
+  if (track.source === "audius") return { text: "Full • BG Play", className: "badge-full badge-bg-play" };
   return { text: "30s Preview", className: "badge-preview" };
+}
+
+export function isBackgroundSafeTrack(track) {
+  return Boolean(track && (track.source === "audius" || track.source === "local" || track.source === "itunes"));
 }
 
 let toastTimer = 0;

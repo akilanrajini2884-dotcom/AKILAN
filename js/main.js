@@ -10,7 +10,7 @@ import {
 } from "./player.js";
 import { initSearchUI, closeSearchDropdown, runSearchQuery } from "./ui/search.js";
 import { initPlaylistPickerModal, closeContextMenu, closePlaylistPickerModal } from "./ui/cards.js";
-import { setMainContainer, activateView, renderCurrentView } from "./ui/views.js";
+import { setMainContainer, activateView, renderCurrentView, openArtistProfile } from "./ui/views.js";
 import {
   initNowPlayingAndSettings, handleNowPlayingTopic, closeNowPlaying, closeSettingsModal, closeOptionSheet
 } from "./ui/nowPlaying.js";
@@ -28,7 +28,7 @@ function syncNavigationUI() {
     const libTab = btn.dataset.navLibraryTab || "";
     const active = libTab
       ? state.view === "library" && state.libraryTab === libTab
-      : state.view === view;
+      : (state.view === view || (view === "artists" && state.view === "artist"));
     btn.classList.toggle("is-active", active);
     if (active) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
@@ -57,6 +57,16 @@ function wireNavigation() {
       activateView(view, libTab ? { libraryTab: libTab } : {});
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
+  });
+
+  document.addEventListener("amw:open-artist", (ev) => {
+    const name = ev.detail && ev.detail.name ? String(ev.detail.name).trim() : "";
+    if (!name) return;
+    closeContextMenu();
+    closeSearchDropdown();
+    if (state.nowPlayingOpen) closeNowPlaying();
+    openArtistProfile(name);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 }
 

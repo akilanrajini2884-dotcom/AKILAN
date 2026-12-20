@@ -410,10 +410,18 @@ export function createTrackCard(rawTrack, queueList = null, { showProgress = fal
   const titleBtn = el("button", "media-card-title", track.title);
   titleBtn.type = "button";
   titleBtn.addEventListener("click", startPlayback);
-  const subText = track.duration > 0
-    ? `${track.artist} • ${formatTime(track.duration)}`
-    : track.artist;
-  const artistEl = el("p", "media-card-sub", subText);
+  const canOpenArtist = Boolean(track.artist && track.artist !== "Local audio" && track.artist !== "Unknown artist" && track.artist !== "YouTube");
+  let artistEl;
+  if (canOpenArtist) {
+    artistEl = el("button", "media-card-sub media-card-artist-btn", track.duration > 0 ? `${track.artist} • ${formatTime(track.duration)}` : track.artist);
+    artistEl.type = "button";
+    artistEl.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      document.dispatchEvent(new CustomEvent("amw:open-artist", { detail: { name: track.artist } }));
+    });
+  } else {
+    artistEl = el("p", "media-card-sub", track.duration > 0 ? `${track.artist} • ${formatTime(track.duration)}` : track.artist);
+  }
   textWrap.append(titleBtn, artistEl);
 
   const menuBtn = el("button", "icon-button card-more-btn");
@@ -447,10 +455,19 @@ export function createTrackRow(rawTrack, queueList = null, { showProgress = fals
 
   const badge = sourceBadgeInfo(track);
   const sub = el("span", "track-row-sub");
-  sub.append(
-    el("span", `track-badge inline-badge ${badge.className}`, badge.text),
-    el("span", "track-row-artist", metaExtra ? `${track.artist} • ${metaExtra}` : track.artist)
-  );
+  sub.append(el("span", `track-badge inline-badge ${badge.className}`, badge.text));
+  const canOpenArtist = Boolean(track.artist && track.artist !== "Local audio" && track.artist !== "Unknown artist" && track.artist !== "YouTube");
+  if (canOpenArtist) {
+    const artistBtn = el("button", "track-row-artist track-row-artist-btn", metaExtra ? `${track.artist} • ${metaExtra}` : track.artist);
+    artistBtn.type = "button";
+    artistBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      document.dispatchEvent(new CustomEvent("amw:open-artist", { detail: { name: track.artist } }));
+    });
+    sub.append(artistBtn);
+  } else {
+    sub.append(el("span", "track-row-artist", metaExtra ? `${track.artist} • ${metaExtra}` : track.artist));
+  }
   meta.append(sub);
 
   if (showProgress && track.duration > 0 && track.progressSec > 0) {
