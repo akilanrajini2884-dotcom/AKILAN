@@ -154,6 +154,9 @@
         </div>
 
         <div class="mini-right">
+          <button class="icon-button mini-pip-btn" id="mini-pip-btn" type="button" aria-label="Floating Pop-up player" title="Pop-up Player (PiP)" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"></rect></svg>
+          </button>
           <button class="icon-button mini-mute-btn" id="mini-mute-btn" type="button" aria-label="Mute"></button>
           <button class="icon-button mini-expand-btn" id="mini-expand-btn" type="button" aria-label="Expand Now Playing">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"></path></svg>
@@ -207,11 +210,14 @@
           </div>
 
           <div class="np-header-actions">
+            <button class="icon-button np-header-icon np-pip-btn" id="np-pip-btn" type="button" aria-label="Floating Pop-up player" title="Pop-up Player (PiP)" disabled>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"></rect></svg>
+            </button>
             <button class="icon-button np-header-icon np-rotate-btn" id="np-rotate-btn" type="button" aria-label="Toggle fullscreen / landscape" title="Fullscreen / Rotate">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
             </button>
             <button class="icon-button np-header-icon np-header-like" id="np-like-btn" type="button" aria-label="Like" aria-pressed="false" disabled>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7 11l4.2-6.8a1.6 1.6 0 0 1 2.9.9L13.5 10h5.3a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H7"></path></svg>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7 11l4.2-6.8a1.6 1.6 0 0 1 2.9.9L13.5 10h5.3a2 2 0 0 1 1.9 2.5l-1.4 5.5a2 2 0 0 1-1.9 1.5H7"></path></svg>
             </button>
           </div>
         </div>
@@ -375,6 +381,12 @@
             <button class="button button-primary settings-install-btn" id="settings-install-btn" type="button">Install App</button>
           </div>
 
+          <div class="settings-section settings-divider" id="settings-native-perms-section" hidden>
+            <h3>Native Android Playback &amp; Overlay</h3>
+            <p class="settings-note" id="settings-native-perms-status">Allow Notifications &amp; Display over other apps for background playback and the floating mini-player.</p>
+            <button class="button button-primary settings-install-btn" id="settings-native-perms-btn" type="button">Enable Background &amp; Pop-up Permissions</button>
+          </div>
+
           <div class="settings-section settings-divider">
             <h3 id="settings-title">Server & YouTube Search</h3>
             <p class="settings-note" id="settings-yt-status">Checking server configuration…</p>
@@ -461,6 +473,26 @@
           <span class="settings-header-spacer" aria-hidden="true"></span>
         </div>
         <div class="option-sheet-list" id="option-sheet-list"></div>
+      </section>
+    </div>
+
+    <!-- YouTube Pop-up / PiP Info Bottom Sheet -->
+    <div class="modal-backdrop sheet-backdrop" id="yt-pip-sheet-modal" hidden>
+      <section class="option-sheet-dialog" id="yt-pip-sheet-dialog" role="dialog" aria-modal="true" aria-labelledby="yt-pip-sheet-title">
+        <div class="sheet-drag-handle" aria-hidden="true"><span></span></div>
+        <div class="modal-header">
+          <button class="icon-button" id="yt-pip-close-btn" type="button" aria-label="Close pop-up info">✕</button>
+          <span class="modal-kicker" id="yt-pip-sheet-title">POP-UP PLAYER</span>
+          <span class="settings-header-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="yt-pip-sheet-body">
+          <p class="yt-pip-copy">Official YouTube embeds cannot be forced into browser Picture-in-Picture via JavaScript per browser &amp; YouTube rules.</p>
+          <p class="yt-pip-guide" id="yt-pip-guide" hidden>Tap <strong>Recent Apps</strong> → tap the app icon at the top → choose <strong>Open in pop-up view</strong>.</p>
+          <div class="yt-pip-actions">
+            <button class="button button-quiet yt-pip-action-btn" id="yt-pip-android-btn" type="button">Switch to Android Pop-up View</button>
+            <button class="button button-primary yt-pip-action-btn" id="yt-pip-bg-queue-btn" type="button">Play BG-Safe Audio Queue</button>
+          </div>
+        </div>
       </section>
     </div>
 

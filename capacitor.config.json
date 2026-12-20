@@ -1,0 +1,12 @@
+{
+  "appId": "com.akilan.musicworld",
+  "appName": "Akilan Music World",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#F45D43"
+  }
+}

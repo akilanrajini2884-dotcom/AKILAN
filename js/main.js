@@ -12,7 +12,7 @@ import { initSearchUI, closeSearchDropdown, runSearchQuery } from "./ui/search.j
 import { initPlaylistPickerModal, closeContextMenu, closePlaylistPickerModal } from "./ui/cards.js";
 import { setMainContainer, activateView, renderCurrentView, openArtistProfile } from "./ui/views.js";
 import {
-  initNowPlayingAndSettings, handleNowPlayingTopic, closeNowPlaying, closeSettingsModal, closeOptionSheet
+  initNowPlayingAndSettings, handleNowPlayingTopic, closeNowPlaying, closeSettingsModal, closeOptionSheet, closeYtPipSheet
 } from "./ui/nowPlaying.js";
 
 function syncNavigationUI() {
@@ -76,6 +76,7 @@ function wireKeyboardShortcuts() {
     if (ev.key === "Escape") {
       if (window.PulseLyricCard && window.PulseLyricCard.isOpen()) return;
       if (closeConfirmModal()) return;
+      if (closeYtPipSheet()) return;
       if (closeOptionSheet()) return;
       if (closePlaylistPickerModal()) return;
       if (closeContextMenu()) return;

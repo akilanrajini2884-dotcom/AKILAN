@@ -12,6 +12,27 @@ app.disable("x-powered-by");
 // Trust reverse proxy headers on Vercel, Render, Cloudflare Tunnel, Railway, etc.
 app.set("trust proxy", 1);
 
+// Allow Capacitor WebView origins to call /api/*
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost"
+]);
+app.use("/api", (req, res, next) => {
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && ALLOWED_CORS_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+  }
+  next();
+});
+
 // Initialize database schema & seed default settings (no-op pure memory on Vercel)
 db.initDb();
 

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v6";
 const CACHE_NAME = `akilan-music-world-${CACHE_VERSION}`;
 const APP_SHELL = [
   "./",
@@ -6,11 +6,14 @@ const APP_SHELL = [
   "./manifest.json",
   "./css/styles.css",
   "./js/utils.js",
+  "./js/api-config.js",
+  "./js/nativeAudioBridge.js",
   "./js/artists-data.js",
   "./js/local-store.js",
   "./js/api-client.js",
   "./js/store.js",
   "./js/player.js",
+  "./js/pip-player.js",
   "./js/ui/cards.js",
   "./js/ui/search.js",
   "./js/ui/views.js",

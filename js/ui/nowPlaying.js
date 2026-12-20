@@ -8,8 +8,12 @@ import {
   configurePlayer, playTrack, togglePlay, playNext, playPrevious,
   seekTo, seekBy, setVolume, toggleMute, setPlaybackRate, setTempSpeedActive,
   setSleepTimer, toggleShuffle, cycleRepeat, moveQueueItem, removeFromQueue,
-  clearUpcomingQueue, getLyricCardPayload, syncWakeLock, releaseWakeLock
+  clearUpcomingQueue, getLyricCardPayload, syncWakeLock, releaseWakeLock,
+  playBgSafeFromQueueOrFallback
 } from "../player.js";
+import { openPopupPip, syncPipUI } from "../pip-player.js";
+import { isNativeAndroid } from "../api-config.js";
+import { nativeCheckPermissions, nativeRequestPermissions } from "../nativeAudioBridge.js";
 import {
   toggleReaction, toggleWatchLater, toggleFollowArtist, openPlaylistPickerModal
 } from "./cards.js";
@@ -27,6 +31,20 @@ export function closeOptionSheet() {
   refs.optionSheetModal.hidden = true;
   if (refs.optionSheetDialog) refs.optionSheetDialog.style.transform = "";
   return true;
+}
+
+export function closeYtPipSheet() {
+  if (!refs.ytPipSheetModal || refs.ytPipSheetModal.hidden) return false;
+  refs.ytPipSheetModal.hidden = true;
+  if (refs.ytPipGuide) refs.ytPipGuide.hidden = true;
+  return true;
+}
+
+function openYtPipSheet() {
+  if (!refs.ytPipSheetModal) return;
+  if (refs.ytPipGuide) refs.ytPipGuide.hidden = true;
+  refs.ytPipSheetModal.hidden = false;
+  refs.ytPipAndroidBtn?.focus();
 }
 
 function openOptionSheet({ title, options, currentValue, onSelect }) {
@@ -205,6 +223,7 @@ function syncTrackUI() {
   refs.miniPlayBtn.disabled = !t;
   refs.miniPrevBtn.disabled = !t;
   refs.miniNextBtn.disabled = !t;
+  if (refs.miniPipBtn) refs.miniPipBtn.disabled = !t;
 
   // Now Playing
   refs.npTitle.textContent = t ? t.title : "Nothing playing yet";
@@ -226,6 +245,7 @@ function syncTrackUI() {
   refs.npPlayBtn.disabled = !t;
   refs.npPrevBtn.disabled = !t;
   refs.npNextBtn.disabled = !t;
+  if (refs.npPipBtn) refs.npPipBtn.disabled = !t;
   refs.npLikeBtn.disabled = !t;
   refs.npDislikeBtn.disabled = !t;
   refs.npLaterBtn.disabled = !t;
@@ -328,6 +348,19 @@ function syncSettingsUI() {
   refs.settingsYtStatus.textContent = state.youtubeConfigured
     ? "Server status: YouTube Data API v3 key is configured on the backend."
     : "Server status: YOUTUBE_API_KEY is not set in server .env — add it to enable YouTube search, or paste any YouTube link below.";
+
+  if (refs.settingsNativePermsSection) {
+    const showNative = isNativeAndroid();
+    refs.settingsNativePermsSection.hidden = !showNative;
+    if (showNative && refs.settingsNativePermsStatus) {
+      nativeCheckPermissions().then((perms) => {
+        if (!perms) return;
+        const notifText = perms.notifications ? "Notifications: Allowed" : "Notifications: Off";
+        const overlayText = perms.overlay ? "Pop-up overlay: Allowed" : "Pop-up overlay: Off";
+        refs.settingsNativePermsStatus.textContent = `${notifText} • ${overlayText}`;
+      }).catch(() => {});
+    }
+  }
 }
 
 function renderLyricsPanel() {
@@ -659,6 +692,8 @@ export function initNowPlayingAndSettings() {
     dragHandleWrap: document.querySelector("#np-drag-handle-wrap"),
     header: document.querySelector("#np-header"),
     closeBtn: document.querySelector("#np-close-btn"),
+    pipBtn: document.querySelector("#np-pip-btn"),
+    npPipBtn: document.querySelector("#np-pip-btn"),
     rotateBtn: document.querySelector("#np-rotate-btn"),
     tabButtons: Array.from(document.querySelectorAll("[data-np-tab]")),
     playerPane: document.querySelector("#np-pane-player"),
@@ -726,6 +761,12 @@ export function initNowPlayingAndSettings() {
     miniPlayBtn: document.querySelector("#mini-play-btn"),
     miniNextBtn: document.querySelector("#mini-next-btn"),
     miniMuteBtn: document.querySelector("#mini-mute-btn"),
+    miniPipBtn: document.querySelector("#mini-pip-btn"),
+    ytPipSheetModal: document.querySelector("#yt-pip-sheet-modal"),
+    ytPipCloseBtn: document.querySelector("#yt-pip-close-btn"),
+    ytPipGuide: document.querySelector("#yt-pip-guide"),
+    ytPipAndroidBtn: document.querySelector("#yt-pip-android-btn"),
+    ytPipBgQueueBtn: document.querySelector("#yt-pip-bg-queue-btn"),
     miniTimeline: document.querySelector("#mini-timeline"),
     miniCurTime: document.querySelector("#mini-current-time"),
     miniDurTime: document.querySelector("#mini-duration-time"),
@@ -733,6 +774,9 @@ export function initNowPlayingAndSettings() {
     settingsModal: document.querySelector("#settings-modal"),
     settingsCloseBtn: document.querySelector("#settings-close-btn"),
     settingsYtStatus: document.querySelector("#settings-yt-status"),
+    settingsNativePermsSection: document.querySelector("#settings-native-perms-section"),
+    settingsNativePermsStatus: document.querySelector("#settings-native-perms-status"),
+    settingsNativePermsBtn: document.querySelector("#settings-native-perms-btn"),
     settingsHistoryToggle: document.querySelector("#settings-history-toggle"),
     settingsAutoplayToggle: document.querySelector("#settings-autoplay-toggle"),
     settingsSpeedSelect: document.querySelector("#settings-speed-select"),
@@ -794,6 +838,22 @@ export function initNowPlayingAndSettings() {
 
   // Volume
   refs.volumeSlider.addEventListener("input", () => setVolume(Number(refs.volumeSlider.value) / 100));
+
+  // Floating Pop-up (Picture-in-Picture) button (Now Playing + Mini-Player)
+  const triggerPip = () => openPopupPip({ onYoutubeInfo: openYtPipSheet });
+  refs.npPipBtn?.addEventListener("click", triggerPip);
+  refs.miniPipBtn?.addEventListener("click", triggerPip);
+  refs.ytPipCloseBtn?.addEventListener("click", closeYtPipSheet);
+  refs.ytPipSheetModal?.addEventListener("click", (ev) => {
+    if (ev.target === refs.ytPipSheetModal) closeYtPipSheet();
+  });
+  refs.ytPipAndroidBtn?.addEventListener("click", () => {
+    if (refs.ytPipGuide) refs.ytPipGuide.hidden = false;
+  });
+  refs.ytPipBgQueueBtn?.addEventListener("click", async () => {
+    closeYtPipSheet();
+    await playBgSafeFromQueueOrFallback();
+  });
 
   // Rotate / Fullscreen button + fullscreenchange listeners
   refs.rotateBtn?.addEventListener("click", toggleFullscreenRotate);
@@ -923,6 +983,24 @@ export function initNowPlayingAndSettings() {
     showToast(`Default speed set to ${state.playbackRate}x`, "info", 1800);
   });
 
+  refs.settingsNativePermsBtn?.addEventListener("click", async () => {
+    try {
+      const res = await nativeRequestPermissions();
+      if (res) {
+        const notifText = res.notifications ? "Notifications: Allowed" : "Notifications: Check settings";
+        const overlayText = res.overlay ? "Pop-up overlay: Allowed" : "Pop-up overlay: Enable in Settings";
+        if (refs.settingsNativePermsStatus) {
+          refs.settingsNativePermsStatus.textContent = `${notifText} • ${overlayText}`;
+        }
+        showToast(res.notifications && res.overlay
+          ? "Background playback & pop-up overlay enabled!"
+          : "Follow Android prompts to enable Notifications and Display over other apps.", "info", 4200);
+      }
+    } catch {
+      showToast("Open Android Settings → Apps → Akilan Music World to allow permissions.", "info", 4200);
+    }
+  });
+
   refs.settingsLinkForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const track = createYoutubeTrackFromUrl(refs.settingsLinkInput.value.trim());
@@ -1002,9 +1080,9 @@ export function initNowPlayingAndSettings() {
 
 export function handleNowPlayingTopic(topic) {
   if (!refs.modal) return;
-  if (topic === "track") { syncTrackUI(); renderQueuePanel(); }
-  else if (topic === "playback") syncPlaybackUI();
-  else if (topic === "time") syncTimeUI();
+  if (topic === "track") { syncTrackUI(); renderQueuePanel(); syncPipUI(); }
+  else if (topic === "playback") { syncPlaybackUI(); syncPipUI(); }
+  else if (topic === "time") { syncTimeUI(); syncPipUI(); }
   else if (topic === "volume") syncVolumeUI();
   else if (topic === "sleep") syncSleepUI();
   else if (topic === "settings" || topic === "bootstrap") { syncSettingsUI(); syncActionStates(); }

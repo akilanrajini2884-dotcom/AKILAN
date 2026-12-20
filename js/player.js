@@ -1,9 +1,16 @@
 import { state, emit, saveUiPreference } from "./store.js";
 import { api } from "./api-client.js";
 import { normalizeTrack, parseLrc, safeHttpsUrl, showToast } from "./utils.js";
+import {
+  canRouteTrackNatively, nativeLoadQueue, nativePlay, nativePause,
+  nativeNext, nativePrevious, nativeSeekTo, onNativePlaybackStateChanged,
+  onNativeTrackChanged
+} from "./nativeAudioBridge.js";
 
 const audio = new Audio();
 audio.preload = "none";
+
+let activeUsingNative = false;
 
 const YT_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const PROGRESS_SYNC_INTERVAL_MS = 7000;
@@ -568,6 +575,10 @@ export async function playTrack(rawTrack, queueList = null, { resumeAt = 0, open
   }
 
   if (isYoutube(track)) {
+    if (activeUsingNative) {
+      activeUsingNative = false;
+      nativePause().catch(() => {});
+    }
     releaseLocalIfUnused("");
     emit("track");
     emit("queue");
@@ -581,6 +592,41 @@ export async function playTrack(rawTrack, queueList = null, { resumeAt = 0, open
   // Non-YouTube track: stop YouTube immediately
   pauseYoutube();
   callbacks.hideYoutubeError();
+
+  // Route HTTPS audio tracks through native Android Media3 foreground service when inside Capacitor APK
+  if (canRouteTrackNatively(track)) {
+    releaseLocalIfUnused("");
+    activeUsingNative = true;
+    emit("track");
+    emit("queue");
+    loadLyrics(track);
+    if (openModal) callbacks.openNowPlaying("player");
+    state.playbackStatus = "Starting native player…";
+    state.isPlaying = false;
+    emit("playback");
+    try {
+      const nativeQueue = state.queue.filter(canRouteTrackNatively);
+      const startIdx = Math.max(0, nativeQueue.findIndex((t) => t.id === track.id));
+      await nativeLoadQueue(nativeQueue, startIdx);
+      if (resumeAt > 0 && Number.isFinite(resumeAt)) {
+        await nativeSeekTo(resumeAt * 1000);
+      }
+      await nativePlay();
+      if (version === playbackVersion) {
+        state.isPlaying = true;
+        state.playbackStatus = "";
+        emit("playback");
+      }
+      return;
+    } catch (err) {
+      activeUsingNative = false;
+      console.warn("Native Media3 playback failed, falling back to HTML5 audio:", err && err.message);
+    }
+  } else if (activeUsingNative) {
+    activeUsingNative = false;
+    nativePause().catch(() => {});
+  }
+
   updateMediaSession(track);
   emit("track");
   emit("queue");
@@ -681,6 +727,14 @@ export async function togglePlay() {
     return;
   }
 
+  if (activeUsingNative) {
+    try {
+      if (state.isPlaying) await nativePause();
+      else await nativePlay();
+    } catch { /* ignore */ }
+    return;
+  }
+
   if (!audio.paused) {
     audio.pause();
     return;
@@ -719,6 +773,8 @@ export function seekTo(seconds) {
     if (ytPlayer && ytReady && typeof ytPlayer.seekTo === "function") {
       try { ytPlayer.seekTo(target, true); } catch { /* ignore */ }
     }
+  } else if (activeUsingNative) {
+    nativeSeekTo(target * 1000).catch(() => {});
   } else if (audio.currentSrc) {
     try { audio.currentTime = target; } catch { /* ignore */ }
   }
@@ -951,31 +1007,92 @@ async function fetchAutoplayNext() {
   try {
     const added = await populateRelatedQueue(track, [], { appendOnly: true });
     if (!added.length) return false;
-    await playTrack(added[0], state.queue);
+    const isHidden = typeof document !== "undefined" && document.hidden;
+    const target = isHidden
+      ? (added.find((t) => !isYoutube(t)) || null)
+      : added[0];
+    if (!target) return false;
+    await playTrack(target, state.queue);
     return true;
   } catch {
     return false;
   }
 }
 
-export async function playNext() {
+function findNextBackgroundSafeIndex(fromIndex) {
+  for (let i = fromIndex + 1; i < state.queue.length; i += 1) {
+    if (!isYoutube(state.queue[i])) return i;
+  }
+  if (state.repeat === "all") {
+    for (let i = 0; i <= fromIndex && i < state.queue.length; i += 1) {
+      if (!isYoutube(state.queue[i])) return i;
+    }
+  }
+  return -1;
+}
+
+export async function playBgSafeFromQueueOrFallback() {
+  // 1. Check current queue for next non-YouTube track
+  const qIdx = findNextBackgroundSafeIndex(state.queueIndex);
+  if (qIdx >= 0 && state.queue[qIdx]) {
+    await playTrack(state.queue[qIdx], state.queue);
+    return true;
+  }
+  // 2. Fallback to any background-safe track from queue, trending, home, or My Music
+  const pools = [
+    state.queue,
+    state.trending,
+    state.homeData && state.homeData.trending,
+    state.homeData && state.homeData.recentlyPlayed,
+    state.localTracks
+  ];
+  for (const list of pools) {
+    if (!Array.isArray(list)) continue;
+    const match = list.find((t) => t && !isYoutube(t));
+    if (match) {
+      await playTrack(match, list.filter((t) => t && !isYoutube(t)), { autoQueueRelated: true });
+      return true;
+    }
+  }
+  showToast("No BG-safe track loaded yet — open Explore or My Music to pick one.", "info", 3200);
+  return false;
+}
+
+export async function playNext({ fromBackgroundEnd = false } = {}) {
   if (!state.queue.length) return;
-  if (state.repeat === "one" && state.currentTrack) {
+  if (activeUsingNative && !fromBackgroundEnd) {
+    try {
+      await nativeNext();
+      return;
+    } catch { /* fallback to queue logic */ }
+  }
+  const skipYoutube = Boolean(fromBackgroundEnd || (typeof document !== "undefined" && document.hidden));
+
+  if (state.repeat === "one" && state.currentTrack && !(skipYoutube && isYoutube(state.currentTrack))) {
     seekTo(0);
     if (!state.isPlaying) togglePlay();
     return;
   }
   if (state.shuffle && state.queue.length > 1) {
-    const others = state.queue.map((_, i) => i).filter((i) => i !== state.queueIndex);
-    const nextIdx = others[Math.floor(Math.random() * others.length)];
-    await playTrack(state.queue[nextIdx], state.queue);
-    return;
+    const others = state.queue
+      .map((t, i) => ({ t, i }))
+      .filter(({ t, i }) => i !== state.queueIndex && (!skipYoutube || !isYoutube(t)));
+    if (others.length) {
+      const nextIdx = others[Math.floor(Math.random() * others.length)].i;
+      await playTrack(state.queue[nextIdx], state.queue);
+      return;
+    }
   }
-  if (state.queueIndex >= 0 && state.queueIndex < state.queue.length - 1) {
+  if (skipYoutube) {
+    const bgIdx = findNextBackgroundSafeIndex(state.queueIndex);
+    if (bgIdx >= 0) {
+      await playTrack(state.queue[bgIdx], state.queue);
+      return;
+    }
+  } else if (state.queueIndex >= 0 && state.queueIndex < state.queue.length - 1) {
     await playTrack(state.queue[state.queueIndex + 1], state.queue);
     return;
-  }
-  if (state.repeat === "all" && state.queue.length) {
+  } else if (state.repeat === "all" && state.queue.length) {
     await playTrack(state.queue[0], state.queue);
     return;
   }
@@ -993,6 +1110,12 @@ export async function playPrevious() {
     seekTo(0);
     return;
   }
+  if (activeUsingNative) {
+    try {
+      await nativePrevious();
+      return;
+    } catch { /* fallback to queue logic */ }
+  }
   if (state.queueIndex > 0) {
     await playTrack(state.queue[state.queueIndex - 1], state.queue);
   } else if (state.repeat === "all" && state.queue.length > 1) {
@@ -1003,7 +1126,8 @@ export async function playPrevious() {
 }
 
 async function handleTrackEnded() {
-  if (state.repeat === "one" && state.currentTrack) {
+  const fromBg = typeof document !== "undefined" && document.hidden;
+  if (state.repeat === "one" && state.currentTrack && !(fromBg && isYoutube(state.currentTrack))) {
     seekTo(0);
     if (isYoutube(state.currentTrack) && ytPlayer && ytReady) {
       try { ytPlayer.playVideo(); } catch { /* ignore */ }
@@ -1012,7 +1136,7 @@ async function handleTrackEnded() {
     }
     return;
   }
-  await playNext();
+  await playNext({ fromBackgroundEnd: fromBg });
 }
 
 export function clearCurrentIfLocalDeleted(localId) {
@@ -1108,6 +1232,20 @@ function initMediaSessionHandlers() {
   bind("nexttrack", () => {
     if (state.currentTrack) playNext();
   });
+  bind("stop", () => {
+    if (!state.currentTrack) return;
+    if (isYoutube(state.currentTrack)) {
+      pauseYoutube();
+    } else {
+      audio.pause();
+      try { audio.currentTime = 0; } catch { /* ignore */ }
+    }
+    state.isPlaying = false;
+    state.currentTime = 0;
+    updateMediaSession(state.currentTrack);
+    emit("playback");
+    emit("time");
+  });
   bind("seekbackward", (details) => {
     if (!state.currentTrack) return;
     const offset = details && Number.isFinite(details.seekOffset) && details.seekOffset > 0 ? details.seekOffset : 10;
@@ -1136,6 +1274,34 @@ function initMediaSessionHandlers() {
 }
 
 initMediaSessionHandlers();
+
+// Sync state events emitted from native Android Media3 foreground service
+onNativePlaybackStateChanged((payload) => {
+  if (!activeUsingNative) return;
+  if (typeof payload.isPlaying === "boolean") state.isPlaying = payload.isPlaying;
+  if (Number.isFinite(payload.positionMs) && payload.positionMs >= 0) {
+    state.currentTime = payload.positionMs / 1000;
+  }
+  if (Number.isFinite(payload.durationMs) && payload.durationMs > 0) {
+    state.duration = payload.durationMs / 1000;
+  }
+  updateActiveLyric(state.currentTime);
+  emit("playback");
+  emit("time");
+  if (state.isPlaying) maybeSyncProgress(false, false);
+});
+
+onNativeTrackChanged((payload) => {
+  if (!activeUsingNative || !payload || !payload.id) return;
+  const matchIdx = state.queue.findIndex((t) => t.id === payload.id);
+  if (matchIdx >= 0) {
+    state.queueIndex = matchIdx;
+    state.currentTrack = state.queue[matchIdx];
+    loadLyrics(state.currentTrack);
+    emit("track");
+    emit("queue");
+  }
+});
 
 document.addEventListener("visibilitychange", () => {
   // Never pause HTML5 audio on backgrounding; only re-acquire screen Wake Lock for foreground YouTube playback.

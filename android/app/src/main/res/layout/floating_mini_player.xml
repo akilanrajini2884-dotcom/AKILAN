@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floating_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_floating_mini_player"
+    android:elevation="12dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="10dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="8dp">
+
+    <!-- Tap area: artwork + title + artist reopens MainActivity -->
+    <LinearLayout
+        android:id="@+id/floating_open_app_area"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingEnd="6dp">
+
+        <ImageView
+            android:id="@+id/floating_artwork"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_floating_art"
+            android:clipToOutline="true"
+            android:contentDescription="@string/app_name"
+            android:scaleType="centerCrop"
+            android:src="@mipmap/ic_launcher_round" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/floating_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Akilan Music World"
+                android:textColor="#FFFFFF"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/floating_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Now Playing"
+                android:textColor="#E6FFFFFF"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/floating_prev_btn"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Previous track"
+        android:padding="5dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_media_prev" />
+
+    <ImageButton
+        android:id="@+id/floating_play_btn"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="2dp"
+        android:layout_marginEnd="2dp"
+        android:background="@drawable/bg_floating_play_btn"
+        android:contentDescription="Play or pause"
+        android:padding="8dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_media_play" />
+
+    <ImageButton
+        android:id="@+id/floating_next_btn"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Next track"
+        android:padding="5dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_media_next" />
+
+    <ImageButton
+        android:id="@+id/floating_close_btn"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:layout_marginStart="2dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Close floating player"
+        android:padding="5dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_media_close" />
+
+</LinearLayout>

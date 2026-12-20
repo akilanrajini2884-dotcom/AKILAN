@@ -6,15 +6,23 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "android:sync": "node scripts/prepare-web.js && npx cap sync android",
+    "android:open": "npx cap open android"
   },
   "engines": {
     "node": ">=22.13.0"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
   }
 }

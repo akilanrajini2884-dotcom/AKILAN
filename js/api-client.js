@@ -1,4 +1,5 @@
 import { toBackendTrack, showToast } from "./utils.js";
+import { apiUrl } from "./api-config.js";
 import * as localStore from "./local-store.js";
 
 let isServerlessBackend = false;
@@ -6,7 +7,8 @@ let isServerlessBackend = false;
 async function apiRequest(path, { method = "GET", body, signal, keepalive = false } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, {
+  const resolvedUrl = apiUrl(path);
+  const response = await fetch(resolvedUrl, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -228,15 +230,16 @@ export const api = {
       duration_sec: Math.max(0, Number(durationSec) || 0),
       completed: Boolean(completed)
     });
+    const targetUrl = apiUrl("/api/history");
     if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
       try {
         const blob = new Blob([payload], { type: "application/json" });
-        if (navigator.sendBeacon("/api/history", blob)) return;
+        if (navigator.sendBeacon(targetUrl, blob)) return;
       } catch {
         // Fallback to keepalive fetch
       }
     }
-    fetch("/api/history", {
+    fetch(targetUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payload,
