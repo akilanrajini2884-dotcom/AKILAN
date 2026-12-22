@@ -103,24 +103,29 @@ router.get("/lyrics", upstreamLimiter, async (req, res, next) => {
 
 router.get("/trending", upstreamLimiter, async (req, res, next) => {
   try {
-    const trending = await providers.getTrendingTracks();
+    const category = typeof req.query.category === "string" ? req.query.category.trim().toLowerCase() : "all";
+    const trending = await providers.getTrendingTracks(category);
     const disliked = db.getDislikedTrackIds();
-    const filtered = trending.tracks.filter((track) => !disliked.has(track.id));
-    setPublicEdgeCache(res);
+    const filterDisliked = (list) => (Array.isArray(list) ? list.filter((track) => track && !disliked.has(track.id)) : []);
+    res.setHeader("Cache-Control", "public, s-maxage=900, stale-while-revalidate=3600");
     res.json({
       ...trending,
-      tracks: filtered
+      tracks: filterDisliked(trending.tracks),
+      chartTracks: filterDisliked(trending.chartTracks),
+      bgPlayTracks: filterDisliked(trending.bgPlayTracks),
+      quickPicks: filterDisliked(trending.quickPicks)
     });
   } catch (error) {
     next(error);
   }
 });
 
-router.get("/suggest", (req, res, next) => {
+router.get("/suggest", async (req, res, next) => {
   try {
     const prefix = typeof req.query.q === "string" ? req.query.q.slice(0, 120) : "";
-    const suggestions = db.getSuggestions(prefix);
-    res.json({ query: prefix, suggestions });
+    const payload = await providers.getLiveSuggestions(prefix, 10);
+    res.setHeader("Cache-Control", "public, s-maxage=600, stale-while-revalidate=1800");
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -128,20 +133,26 @@ router.get("/suggest", (req, res, next) => {
 
 router.get("/home", async (req, res, next) => {
   try {
+    const category = typeof req.query.category === "string" ? req.query.category.trim().toLowerCase() : "all";
     const feed = db.getHomeFeedData();
-    const trending = await providers.getTrendingTracks();
+    const trending = await providers.getTrendingTracks(category);
     const disliked = db.getDislikedTrackIds();
+    const filterDisliked = (list) => (Array.isArray(list) ? list.filter((t) => t && !disliked.has(t.id)) : []);
     if (config.IS_SERVERLESS) {
-      setPublicEdgeCache(res);
+      res.setHeader("Cache-Control", "public, s-maxage=900, stale-while-revalidate=3600");
     } else {
       res.setHeader("Cache-Control", "no-store");
     }
     res.json({
+      category: trending.category || category,
       continueListening: feed.continueListening,
       recentlyPlayed: feed.recentlyPlayed,
       mostPlayed: feed.mostPlayed,
       recommended: feed.recommended,
-      trending: trending.tracks.filter((t) => !disliked.has(t.id)),
+      trending: filterDisliked(trending.tracks),
+      chartTracks: filterDisliked(trending.chartTracks),
+      bgPlayTrending: filterDisliked(trending.bgPlayTracks),
+      quickPicks: filterDisliked(trending.quickPicks),
       trendingMeta: {
         source: trending.source,
         cached: trending.cached,
@@ -156,21 +167,25 @@ router.get("/home", async (req, res, next) => {
 router.get("/related", async (req, res, next) => {
   try {
     const trackId = typeof req.query.trackId === "string" ? req.query.trackId.trim() : "";
-    if (!trackId) {
-      res.status(400).json({ error: "Query parameter 'trackId' is required." });
+    const title = typeof req.query.title === "string" ? req.query.title.trim().slice(0, 240) : "";
+    if (!trackId && !title) {
+      res.status(400).json({ error: "Provide 'trackId' or 'title'." });
       return;
     }
-    const title = typeof req.query.title === "string" ? req.query.title.trim().slice(0, 240) : "";
     const artist = typeof req.query.artist === "string" ? req.query.artist.trim().slice(0, 200) : "";
+    const album = typeof req.query.album === "string" ? req.query.album.trim().slice(0, 200) : "";
     const source = typeof req.query.source === "string" ? req.query.source.trim().toLowerCase() : "";
-    const rawLimit = Number.parseInt(String(req.query.limit || "12"), 10);
-    const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, rawLimit)) : 12;
-    const result = await providers.getRelatedWithFallback({ trackId, title, artist, source, limit });
+    const videoId = typeof req.query.videoId === "string" ? req.query.videoId.trim().slice(0, 40) : "";
+    const excludeRaw = typeof req.query.excludeIds === "string" ? req.query.excludeIds : "";
+    const excludeIds = excludeRaw ? excludeRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 60) : [];
+    const rawLimit = Number.parseInt(String(req.query.limit || "15"), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(30, Math.max(1, rawLimit)) : 15;
+    const result = await providers.getRelatedWithFallback({ trackId, title, artist, album, source, videoId, excludeIds, limit });
     if (!result) {
       res.status(404).json({ error: "Track not found in library cache." });
       return;
     }
-    setPublicEdgeCache(res);
+    res.setHeader("Cache-Control", "public, s-maxage=600, stale-while-revalidate=1800");
     res.json(result);
   } catch (error) {
     next(error);

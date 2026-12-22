@@ -1,31 +1,39 @@
 package com.akilan.musicworld.plugin
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.akilan.musicworld.audio.MusicPlaybackService
 import com.akilan.musicworld.overlay.FloatingMiniPlayerService
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.UUID
 
 @CapacitorPlugin(
     name = "NativeAudio",
@@ -77,6 +85,20 @@ class NativeAudioPlugin : Plugin() {
             notifyListeners("trackChanged", payload)
             mediaController?.let { emitPlaybackState(it) }
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            isActivelyPlaying = false
+            val payload = JSObject().apply {
+                put("message", error.message ?: "Could not play this audio track.")
+                put("trackId", mediaController?.currentMediaItem?.mediaId ?: "")
+            }
+            notifyListeners("playbackError", payload)
+            mediaController?.let { emitPlaybackState(it) }
+        }
+    }
+
+    private fun isPlayableAudioUri(raw: String): Boolean {
+        return raw.startsWith("https://") || raw.startsWith("content://")
     }
 
     override fun load() {
@@ -131,7 +153,7 @@ class NativeAudioPlugin : Plugin() {
         for (i in 0 until tracks.length()) {
             val obj = tracks.optJSONObject(i) ?: continue
             val streamUrl = obj.optString("streamUrl", "").trim()
-            if (!streamUrl.startsWith("https://")) continue
+            if (!isPlayableAudioUri(streamUrl)) continue
 
             val artUrl = obj.optString("artworkUrl", "").trim()
             val metadataBuilder = MediaMetadata.Builder()
@@ -152,7 +174,7 @@ class NativeAudioPlugin : Plugin() {
         }
 
         if (items.isEmpty()) {
-            call.reject("No valid HTTPS audio URLs found in queue.")
+            call.reject("No valid HTTPS audio URLs or local content URIs found in queue.")
             return
         }
 
@@ -295,6 +317,152 @@ class NativeAudioPlugin : Plugin() {
     @PluginMethod
     fun hideMiniPlayer(call: PluginCall) {
         hideOverlay(context)
+        call.resolve()
+    }
+
+    private fun cleanDisplayTitle(fileName: String): String {
+        val cleaned = fileName
+            .replace(Regex("\\.[^.]+$"), "")
+            .replace(Regex("[_.-]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.ifEmpty { "Untitled audio" }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "audio-track.mp3"
+    }
+
+    private fun buildImportedTrackJson(uri: Uri): JSObject {
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+        }
+
+        val fileName = resolveDisplayName(uri)
+        var title = cleanDisplayTitle(fileName)
+        var artist = ""
+        var album = ""
+        var durationSec = 0.0
+
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()
+            val metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()
+            val metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()
+            val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            if (!metaTitle.isNullOrEmpty()) title = metaTitle
+            if (!metaArtist.isNullOrEmpty()) artist = metaArtist
+            if (!metaAlbum.isNullOrEmpty()) album = metaAlbum
+            if (metaDur != null && metaDur > 0L) durationSec = metaDur / 1000.0
+        } catch (_: Exception) {
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        val localId = "native-${UUID.randomUUID()}"
+        return JSObject().apply {
+            put("id", "local-$localId")
+            put("localId", localId)
+            put("source", "local")
+            put("title", title)
+            put("artist", artist)
+            put("album", album)
+            put("artwork", "")
+            put("duration", durationSec)
+            put("streamUrl", uri.toString())
+            put("fileName", fileName)
+            put("kind", "full")
+            put("persisted", true)
+            put("isNativeUri", true)
+            put("createdAt", System.currentTimeMillis())
+        }
+    }
+
+    @PluginMethod
+    fun importLocalAudio(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(call, intent, "onImportLocalAudioResult")
+        } catch (e: Exception) {
+            call.reject(e.message ?: "Could not open Android audio picker.")
+        }
+    }
+
+    @ActivityCallback
+    private fun onImportLocalAudioResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            call.resolve(JSObject().put("tracks", JSArray()).put("canceled", true))
+            return
+        }
+
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+
+        val tracksArray = JSArray()
+        for (uri in uris) {
+            if (uri.scheme == "content") {
+                tracksArray.put(buildImportedTrackJson(uri))
+            }
+        }
+        call.resolve(JSObject().put("tracks", tracksArray).put("canceled", false))
+    }
+
+    @PluginMethod
+    fun releaseLocalAudioPermission(call: PluginCall) {
+        val rawUri = call.getString("uri", "")?.trim() ?: ""
+        if (rawUri.startsWith("content://")) {
+            try {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(rawUri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+        }
         call.resolve()
     }
 

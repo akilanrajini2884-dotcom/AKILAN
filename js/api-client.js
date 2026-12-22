@@ -77,55 +77,88 @@ export const api = {
   },
 
   async suggest(query, { signal } = {}) {
-    const localItems = localStore.getLocalSuggestions(query, 8);
+    const localItems = localStore.getLocalSuggestions(query, 6);
     try {
       const params = new URLSearchParams({ q: query });
       const remote = await apiRequest(`/api/suggest?${params}`, { signal });
       const merged = [];
       const seen = new Set();
       for (const item of [...localItems, ...((remote && remote.suggestions) || [])]) {
-        const key = `${item.type}:${String(item.text || "").toLocaleLowerCase()}`;
-        if (seen.has(key)) continue;
+        const key = `${item.type === "history" ? "h" : "q"}:${String(item.text || "").toLocaleLowerCase()}`;
+        if (!item.text || seen.has(key)) continue;
         seen.add(key);
         merged.push(item);
-        if (merged.length >= 10) break;
+        if (merged.length >= 12) break;
       }
-      return { query, suggestions: merged };
+      return {
+        query,
+        trendingQueries: Array.isArray(remote && remote.trendingQueries) ? remote.trendingQueries : [],
+        suggestions: merged
+      };
     } catch (err) {
       if (err && err.name === "AbortError") throw err;
-      return { query, suggestions: localItems };
+      return { query, trendingQueries: [], suggestions: localItems };
     }
   },
 
-  async home() {
+  async home(category = "all") {
+    const safeCat = String(category || "all").toLocaleLowerCase();
     const feed = localStore.getHomeFeed();
     const disliked = localStore.getDislikedIdSet();
+    const filterList = (arr) => (Array.isArray(arr) ? arr.filter((t) => t && !disliked.has(t.id)) : []);
     let trending = [];
+    let chartTracks = [];
+    let bgPlayTrending = [];
+    let quickPicks = [];
     let trendingMeta = null;
     try {
-      const res = await apiRequest("/api/trending");
-      trending = ((res && res.tracks) || []).filter((t) => t && !disliked.has(t.id));
-      trendingMeta = { source: res.source, cached: res.cached, warning: res.warning };
-      if (trending.length) localStore.setSwrTrending(res.tracks || [], trendingMeta);
+      const params = new URLSearchParams({ category: safeCat });
+      const res = await apiRequest(`/api/trending?${params}`);
+      trending = filterList(res && res.tracks);
+      chartTracks = filterList(res && res.chartTracks);
+      bgPlayTrending = filterList(res && res.bgPlayTracks);
+      quickPicks = filterList(res && res.quickPicks);
+      trendingMeta = { source: res.source, cached: res.cached, warning: res.warning, category: safeCat };
+      if (trending.length) {
+        localStore.setSwrTrending(res.tracks || [], trendingMeta, safeCat, {
+          chartTracks: res.chartTracks || [],
+          bgPlayTracks: res.bgPlayTracks || [],
+          quickPicks: res.quickPicks || []
+        });
+      }
     } catch {
-      const cached = localStore.getSwrTrending();
-      trending = cached ? cached.tracks.filter((t) => t && !disliked.has(t.id)) : [];
-      trendingMeta = cached ? cached.meta : { warning: "Trending songs are temporarily unavailable." };
+      const cached = localStore.getSwrTrending(safeCat);
+      trending = cached ? filterList(cached.tracks) : [];
+      chartTracks = cached ? filterList(cached.chartTracks) : [];
+      bgPlayTrending = cached ? filterList(cached.bgPlayTracks) : [];
+      quickPicks = cached ? filterList(cached.quickPicks) : [];
+      trendingMeta = cached ? cached.meta : { warning: "Trending songs are temporarily unavailable.", category: safeCat };
     }
-    const payload = { ...feed, trending, trendingMeta };
-    localStore.setSwrHome(payload);
+    const payload = { ...feed, category: safeCat, trending, chartTracks, bgPlayTrending, quickPicks, trendingMeta };
+    if (safeCat === "all") localStore.setSwrHome(payload);
     return payload;
   },
 
-  async trending() {
+  async trending(category = "all", { signal } = {}) {
+    const safeCat = String(category || "all").toLocaleLowerCase();
     const disliked = localStore.getDislikedIdSet();
-    const res = await apiRequest("/api/trending");
+    const filterList = (arr) => (Array.isArray(arr) ? arr.filter((t) => t && !disliked.has(t.id)) : []);
+    const params = new URLSearchParams({ category: safeCat });
+    const res = await apiRequest(`/api/trending?${params}`, { signal });
     if (res && Array.isArray(res.tracks) && res.tracks.length) {
-      localStore.setSwrTrending(res.tracks, { source: res.source, cached: res.cached, warning: res.warning });
+      localStore.setSwrTrending(
+        res.tracks,
+        { source: res.source, cached: res.cached, warning: res.warning, category: safeCat },
+        safeCat,
+        { chartTracks: res.chartTracks || [], bgPlayTracks: res.bgPlayTracks || [], quickPicks: res.quickPicks || [] }
+      );
     }
     return {
       ...res,
-      tracks: ((res && res.tracks) || []).filter((t) => t && !disliked.has(t.id))
+      tracks: filterList(res && res.tracks),
+      chartTracks: filterList(res && res.chartTracks),
+      bgPlayTracks: filterList(res && res.bgPlayTracks),
+      quickPicks: filterList(res && res.quickPicks)
     };
   },
 
@@ -138,26 +171,39 @@ export const api = {
     return res;
   },
 
-  getCachedHome() {
-    const cached = localStore.getSwrHome();
+  getCachedHome(category = "all") {
+    const safeCat = String(category || "all").toLocaleLowerCase();
+    const cached = safeCat === "all" ? localStore.getSwrHome() : null;
     const feed = localStore.getHomeFeed();
     const disliked = localStore.getDislikedIdSet();
-    const trendingCached = localStore.getSwrTrending();
-    const trending = ((cached?.data?.trending || trendingCached?.tracks) || []).filter((t) => t && !disliked.has(t.id));
-    if (!cached && !trending.length && !feed.continueListening.length && !feed.recentlyPlayed.length) return null;
+    const filterList = (arr) => (Array.isArray(arr) ? arr.filter((t) => t && !disliked.has(t.id)) : []);
+    const trendingCached = localStore.getSwrTrending(safeCat);
+    const trending = filterList((cached?.data?.trending || trendingCached?.tracks) || []);
+    const chartTracks = filterList((cached?.data?.chartTracks || trendingCached?.chartTracks) || []);
+    const bgPlayTrending = filterList((cached?.data?.bgPlayTrending || trendingCached?.bgPlayTracks) || []);
+    const quickPicks = filterList((cached?.data?.quickPicks || trendingCached?.quickPicks) || []);
+    if (!cached && !trendingCached && !feed.continueListening.length && !feed.recentlyPlayed.length) return null;
     return {
       ...feed,
+      category: safeCat,
       trending,
+      chartTracks,
+      bgPlayTrending,
+      quickPicks,
       trendingMeta: cached?.data?.trendingMeta || trendingCached?.meta || null
     };
   },
 
-  getCachedTrending() {
-    const cached = localStore.getSwrTrending();
+  getCachedTrending(category = "all") {
+    const cached = localStore.getSwrTrending(category);
     if (!cached) return null;
     const disliked = localStore.getDislikedIdSet();
+    const filterList = (arr) => (Array.isArray(arr) ? arr.filter((t) => t && !disliked.has(t.id)) : []);
     return {
-      tracks: cached.tracks.filter((t) => t && !disliked.has(t.id)),
+      tracks: filterList(cached.tracks),
+      chartTracks: filterList(cached.chartTracks),
+      bgPlayTracks: filterList(cached.bgPlayTracks),
+      quickPicks: filterList(cached.quickPicks),
       warning: cached.meta?.warning || ""
     };
   },
@@ -167,17 +213,23 @@ export const api = {
     return cached ? cached.data : null;
   },
 
-  async related(trackOrId, limit = 12) {
+  async related(trackOrId, limit = 15, { excludeIds = [], signal } = {}) {
     const disliked = localStore.getDislikedIdSet();
     const isObj = trackOrId && typeof trackOrId === "object";
     const trackId = isObj ? trackOrId.id : trackOrId;
-    const params = new URLSearchParams({ trackId: String(trackId || ""), limit: String(limit) });
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (trackId) params.set("trackId", String(trackId));
     if (isObj) {
       if (trackOrId.title) params.set("title", trackOrId.title);
       if (trackOrId.artist) params.set("artist", trackOrId.artist);
+      if (trackOrId.album && trackOrId.source !== "youtube") params.set("album", trackOrId.album);
       if (trackOrId.source) params.set("source", trackOrId.source);
+      if (trackOrId.videoId) params.set("videoId", trackOrId.videoId);
     }
-    const res = await apiRequest(`/api/related?${params}`);
+    if (Array.isArray(excludeIds) && excludeIds.length) {
+      params.set("excludeIds", excludeIds.slice(0, 50).join(","));
+    }
+    const res = await apiRequest(`/api/related?${params}`, { signal });
     return {
       ...res,
       related: ((res && res.related) || []).filter((t) => t && !disliked.has(t.id))

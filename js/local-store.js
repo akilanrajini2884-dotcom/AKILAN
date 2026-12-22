@@ -732,14 +732,25 @@ export function setSwrHome(data) {
   writeJson(KEYS.swrHome, { ts: Date.now(), data });
 }
 
-export function getSwrTrending() {
-  const cached = readJson(KEYS.swrTrending, null);
+export function getSwrTrending(category = "all") {
+  const safeCat = String(category || "all").toLocaleLowerCase();
+  const key = safeCat === "all" ? KEYS.swrTrending : `${KEYS.swrTrending}-${safeCat}`;
+  const cached = readJson(key, null);
   return cached && Array.isArray(cached.tracks) ? cached : null;
 }
 
-export function setSwrTrending(tracks, meta = null) {
+export function setSwrTrending(tracks, meta = null, category = "all", extras = {}) {
   if (!Array.isArray(tracks)) return;
-  writeJson(KEYS.swrTrending, { ts: Date.now(), tracks: tracks.slice(0, 24), meta });
+  const safeCat = String(category || "all").toLocaleLowerCase();
+  const key = safeCat === "all" ? KEYS.swrTrending : `${KEYS.swrTrending}-${safeCat}`;
+  writeJson(key, {
+    ts: Date.now(),
+    tracks: tracks.slice(0, 25),
+    chartTracks: Array.isArray(extras.chartTracks) ? extras.chartTracks.slice(0, 20) : [],
+    bgPlayTracks: Array.isArray(extras.bgPlayTracks) ? extras.bgPlayTracks.slice(0, 16) : [],
+    quickPicks: Array.isArray(extras.quickPicks) ? extras.quickPicks.slice(0, 12) : [],
+    meta
+  });
 }
 
 export function getSwrArtist(artistName) {

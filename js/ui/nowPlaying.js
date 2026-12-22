@@ -2,14 +2,14 @@ import { state, emit, getReaction, isWatchLater, findFollowedArtist } from "../s
 import { api } from "../api-client.js";
 import {
   el, svgIcon, ICONS, setArtwork, formatTime, showToast,
-  openConfirmModal, createYoutubeTrackFromUrl
+  openConfirmModal, createYoutubeTrackFromUrl, sourceBadgeInfo
 } from "../utils.js";
 import {
   configurePlayer, playTrack, togglePlay, playNext, playPrevious,
   seekTo, seekBy, setVolume, toggleMute, setPlaybackRate, setTempSpeedActive,
   setSleepTimer, toggleShuffle, cycleRepeat, moveQueueItem, removeFromQueue,
   clearUpcomingQueue, getLyricCardPayload, syncWakeLock, releaseWakeLock,
-  playBgSafeFromQueueOrFallback
+  playBgSafeFromQueueOrFallback, startSongRadio, loadRelatedForCurrentTrack
 } from "../player.js";
 import { openPopupPip, syncPipUI } from "../pip-player.js";
 import { isNativeAndroid } from "../api-config.js";
@@ -199,7 +199,11 @@ function syncNowPlayingTab() {
   });
   refs.playerPane.hidden = tab !== "player";
   refs.queuePane.hidden = tab !== "queue";
+  if (refs.relatedPane) refs.relatedPane.hidden = tab !== "related";
   refs.lyricsPane.hidden = tab !== "lyrics";
+  if (tab === "related" && state.currentTrack && (!state.relatedTracks.length || state.relatedForTrackId !== state.currentTrack.id)) {
+    loadRelatedForCurrentTrack(false);
+  }
   if (tab === "lyrics" && state.activeLyricIndex >= 0) {
     window.requestAnimationFrame(() => scrollActiveLyric());
   }
@@ -229,6 +233,17 @@ function syncTrackUI() {
   refs.npTitle.textContent = t ? t.title : "Nothing playing yet";
   refs.npArtist.textContent = t ? t.artist : "Pick a track to start listening";
   refs.npArtist.disabled = !t || !t.artist || t.artist === "Local audio" || t.artist === "Unknown artist" || t.artist === "YouTube";
+  if (refs.npSourceBadge) {
+    if (t) {
+      const badge = sourceBadgeInfo(t);
+      refs.npSourceBadge.textContent = badge.text;
+      refs.npSourceBadge.title = badge.title || badge.text;
+      refs.npSourceBadge.className = `track-badge np-source-badge ${badge.className}`;
+      refs.npSourceBadge.hidden = false;
+    } else {
+      refs.npSourceBadge.hidden = true;
+    }
+  }
   setArtwork(refs.npArt, t ? t.artwork : "");
   if (refs.vinylDisc) refs.vinylDisc.hidden = isYt;
   refs.npArt.hidden = isYt;
@@ -251,6 +266,9 @@ function syncTrackUI() {
   refs.npLaterBtn.disabled = !t;
   refs.npPlaylistBtn.disabled = !t;
   refs.npFollowBtn.disabled = !t || t.artist === "Local audio" || t.artist === "Unknown artist";
+  if (refs.npRadioBtn) refs.npRadioBtn.disabled = !t || t.source === "local";
+  if (refs.queueRadioBtn) refs.queueRadioBtn.disabled = !t || t.source === "local";
+  if (refs.relatedRadioBtn) refs.relatedRadioBtn.disabled = !t || t.source === "local";
 
   syncActionStates();
 }
@@ -410,6 +428,53 @@ function updateActiveLyricClass() {
     node.classList.toggle("is-active", Number(node.dataset.lyricIdx) === state.activeLyricIndex);
   });
   scrollActiveLyric();
+}
+
+function renderRelatedPanel() {
+  if (!refs.relatedList) return;
+  refs.relatedList.replaceChildren();
+  const track = state.currentTrack;
+  if (!track) {
+    refs.relatedList.append(el("p", "lyrics-placeholder", "Play a song to discover similar tracks."));
+    return;
+  }
+  if (track.source === "local") {
+    refs.relatedList.append(el("p", "lyrics-placeholder", "Related suggestions are available for online tracks."));
+    return;
+  }
+  if (state.relatedLoading && !state.relatedTracks.length) {
+    refs.relatedList.append(el("p", "lyrics-placeholder", "Finding similar Tamil & vibe-matched songs…"));
+    return;
+  }
+  if (!state.relatedTracks.length) {
+    refs.relatedList.append(el("p", "lyrics-placeholder", "No related songs found right now."));
+    return;
+  }
+
+  state.relatedTracks.forEach((rel) => {
+    const row = el("div", "queue-row");
+    const mainBtn = el("button", "queue-row-main");
+    mainBtn.type = "button";
+    const thumb = el("span", "queue-row-thumb");
+    setArtwork(thumb, rel.artwork);
+    const meta = el("span", "queue-row-meta");
+    meta.append(el("span", "queue-row-title", rel.title));
+    const parts = [sourceBadgeInfo(rel).text, rel.artist];
+    if (rel.viewCountLabel) parts.push(rel.viewCountLabel);
+    meta.append(el("span", "queue-row-artist", parts.join(" • ")));
+    mainBtn.append(thumb, meta);
+    mainBtn.addEventListener("click", () => playTrack(rel, [rel, ...state.relatedTracks.filter((x) => x.id !== rel.id)], { autoQueueRelated: true }));
+
+    const radioBtn = el("button", "icon-button reorder-btn");
+    radioBtn.type = "button";
+    radioBtn.title = "Start Song Radio";
+    radioBtn.setAttribute("aria-label", `Start radio for ${rel.title}`);
+    radioBtn.append(svgIcon(ICONS.radio, 15));
+    radioBtn.addEventListener("click", () => startSongRadio(rel));
+
+    row.append(mainBtn, radioBtn);
+    refs.relatedList.append(row);
+  });
 }
 
 function renderQueuePanel() {
@@ -698,6 +763,7 @@ export function initNowPlayingAndSettings() {
     tabButtons: Array.from(document.querySelectorAll("[data-np-tab]")),
     playerPane: document.querySelector("#np-pane-player"),
     queuePane: document.querySelector("#np-pane-queue"),
+    relatedPane: document.querySelector("#np-pane-related"),
     lyricsPane: document.querySelector("#np-pane-lyrics"),
     coralPanel: document.querySelector("#np-coral-panel"),
     mediaStage: document.querySelector("#np-media-stage"),
@@ -715,6 +781,7 @@ export function initNowPlayingAndSettings() {
     tempSpeedPill: document.querySelector("#np-temp-speed-pill"),
     npTitle: document.querySelector("#np-title"),
     npArtist: document.querySelector("#np-artist"),
+    npSourceBadge: document.querySelector("#np-source-badge"),
     npStatus: document.querySelector("#np-status"),
     npTimeline: document.querySelector("#np-timeline"),
     npCurTime: document.querySelector("#np-current-time"),
@@ -730,6 +797,10 @@ export function initNowPlayingAndSettings() {
     npLaterBtn: document.querySelector("#np-later-btn"),
     npPlaylistBtn: document.querySelector("#np-playlist-btn"),
     npFollowBtn: document.querySelector("#np-follow-btn"),
+    npRadioBtn: document.querySelector("#np-radio-btn"),
+    queueRadioBtn: document.querySelector("#np-queue-radio-btn"),
+    relatedRadioBtn: document.querySelector("#np-related-radio-btn"),
+    relatedList: document.querySelector("#np-related-list"),
     speedBtn: document.querySelector("#np-speed-btn"),
     speedLabel: document.querySelector("#np-speed-label"),
     sleepBtn: document.querySelector("#np-sleep-btn"),
@@ -923,6 +994,10 @@ export function initNowPlayingAndSettings() {
   refs.npFollowBtn.addEventListener("click", () => {
     if (state.currentTrack) toggleFollowArtist(state.currentTrack.artist, state.currentTrack.source, state.currentTrack.artwork);
   });
+  const triggerRadio = () => { if (state.currentTrack) startSongRadio(state.currentTrack); };
+  refs.npRadioBtn?.addEventListener("click", triggerRadio);
+  refs.queueRadioBtn?.addEventListener("click", triggerRadio);
+  refs.relatedRadioBtn?.addEventListener("click", triggerRadio);
 
   // Queue toggles
   refs.autoplayQueueToggle.addEventListener("change", async () => {
@@ -1075,12 +1150,13 @@ export function initNowPlayingAndSettings() {
   syncSleepUI();
   syncSettingsUI();
   renderLyricsPanel();
+  renderRelatedPanel();
   renderQueuePanel();
 }
 
 export function handleNowPlayingTopic(topic) {
   if (!refs.modal) return;
-  if (topic === "track") { syncTrackUI(); renderQueuePanel(); syncPipUI(); }
+  if (topic === "track") { syncTrackUI(); renderQueuePanel(); renderRelatedPanel(); syncPipUI(); }
   else if (topic === "playback") { syncPlaybackUI(); syncPipUI(); }
   else if (topic === "time") { syncTimeUI(); syncPipUI(); }
   else if (topic === "volume") syncVolumeUI();
@@ -1088,6 +1164,7 @@ export function handleNowPlayingTopic(topic) {
   else if (topic === "settings" || topic === "bootstrap") { syncSettingsUI(); syncActionStates(); }
   else if (topic === "reactions" || topic === "watch-later" || topic === "artists") syncActionStates();
   else if (topic === "lyrics") renderLyricsPanel();
+  else if (topic === "related") renderRelatedPanel();
   else if (topic === "lyric-active") updateActiveLyricClass();
   else if (topic === "queue") { renderQueuePanel(); syncActionStates(); }
 }

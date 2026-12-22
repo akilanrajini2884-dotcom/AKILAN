@@ -11,6 +11,12 @@ export function safeHttpsUrl(value) {
   }
 }
 
+export function safeContentUri(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return trimmed.startsWith("content://") ? trimmed : "";
+}
+
 export function formatTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const total = Math.floor(seconds);
@@ -82,7 +88,9 @@ export const ICONS = {
   chevronUp: ["m18 15-6-6-6 6"],
   trash: ["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6", "M10 11v6", "M14 11v6"],
   share: ["M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7", "m16 6-4-4-4 4", "M12 2v13"],
-  queue: ["M3 6h13", "M3 12h13", "M3 18h9", "m17 15 4 2.5L17 20z"]
+  queue: ["M3 6h13", "M3 12h13", "M3 18h9", "m17 15 4 2.5L17 20z"],
+  radio: [{ tag: "circle", cx: 12, cy: 12, r: 2 }, "M16.24 7.76a6 6 0 0 1 0 8.49", "M7.76 16.24a6 6 0 0 1 0-8.49", "M19.07 4.93a10 10 0 0 1 0 14.14", "M4.93 19.07a10 10 0 0 1 0-14.14"],
+  fillArrow: ["M17 17 7 7", "M7 16V7h9"]
 };
 
 export function parseYoutubeVideoId(input) {
@@ -199,6 +207,8 @@ export function normalizeTrack(raw) {
   } else if (source === "itunes") {
     streamUrl = safeHttpsUrl(raw.stream_url || raw.streamUrl || raw.previewUrl || raw.audioUrl || "");
     if (!streamUrl) return null;
+  } else if (source === "local") {
+    streamUrl = safeContentUri(raw.stream_url || raw.streamUrl || "");
   }
 
   const webUrl = source === "youtube"
@@ -207,6 +217,17 @@ export function normalizeTrack(raw) {
 
   const progressRaw = Number(raw.progress_sec ?? raw.progressSec ?? 0);
   const progressSec = Number.isFinite(progressRaw) && progressRaw > 0 ? progressRaw : 0;
+
+  const viewCountRaw = Number(raw.view_count ?? raw.viewCount ?? 0);
+  const viewCount = Number.isFinite(viewCountRaw) && viewCountRaw > 0 ? viewCountRaw : 0;
+  const viewCountLabel = typeof raw.view_count_label === "string" && raw.view_count_label
+    ? raw.view_count_label
+    : (typeof raw.viewCountLabel === "string" && raw.viewCountLabel ? raw.viewCountLabel : formatViewCount(viewCount));
+  const durationLabel = typeof raw.duration_label === "string" && raw.duration_label
+    ? raw.duration_label
+    : (typeof raw.durationLabel === "string" && raw.durationLabel ? raw.durationLabel : (duration > 0 ? formatTime(duration) : ""));
+  const rankNum = Number.parseInt(String(raw.rank ?? 0), 10);
+  const rank = Number.isInteger(rankNum) && rankNum > 0 ? rankNum : 0;
 
   return {
     id,
@@ -220,7 +241,12 @@ export function normalizeTrack(raw) {
     album,
     artwork,
     duration,
+    durationLabel,
+    viewCount,
+    viewCountLabel,
+    rank,
     streamUrl,
+    isNativeUri: Boolean(source === "local" && streamUrl.startsWith("content://")),
     webUrl,
     kind: source === "itunes" ? "preview" : "full",
     persisted: raw.persisted !== false,
@@ -230,6 +256,15 @@ export function normalizeTrack(raw) {
     playedAt: typeof raw.played_at === "string" ? raw.played_at : "",
     playCount: Number.isFinite(Number(raw.play_count)) ? Number(raw.play_count) : 0
   };
+}
+
+export function formatViewCount(rawCount) {
+  const num = Number(rawCount);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(num >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, "")}B views`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(num >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M views`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 100_000 ? 0 : 1).replace(/\.0$/, "")}K views`;
+  return `${Math.floor(num)} views`;
 }
 
 export function toBackendTrack(track) {
@@ -290,17 +325,16 @@ export function setArtwork(container, artworkUrl) {
   img.referrerPolicy = "no-referrer";
   img.addEventListener("error", () => {
     if (img.parentElement === container) {
-      container.replaceChildren(el("span", "art-fallback-note", "♫"));
+      img.replaceWith(el("span", "art-fallback-note", "♫"));
     }
   }, { once: true });
   container.append(img);
 }
 
 export function sourceBadgeInfo(track) {
-  if (track.source === "youtube") return { text: "Full Song • YouTube", className: "badge-youtube" };
-  if (track.source === "local") return { text: "Local • BG Play", className: "badge-full badge-bg-play" };
-  if (track.source === "audius") return { text: "Full • BG Play", className: "badge-full badge-bg-play" };
-  return { text: "30s Preview", className: "badge-preview" };
+  if (track.source === "youtube") return { text: "YouTube", className: "badge-youtube", title: "Full song • plays while app is open or in Android Pop-up View" };
+  if (track.source === "local" || track.source === "audius") return { text: "BG Full", className: "badge-full badge-bg-play", title: "Full song • supports background, lock screen, and floating pop-up" };
+  return { text: "30s Preview", className: "badge-preview", title: "30-second preview" };
 }
 
 export function isBackgroundSafeTrack(track) {

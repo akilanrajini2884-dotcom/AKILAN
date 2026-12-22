@@ -4,7 +4,7 @@ import {
   el, svgIcon, ICONS, setArtwork, sourceBadgeInfo,
   formatTime, showToast, normalizeTrack, safeHttpsUrl
 } from "../utils.js";
-import { playTrack, playNextInQueue, addToQueue } from "../player.js";
+import { playTrack, playNextInQueue, addToQueue, startSongRadio } from "../player.js";
 
 // --- Optimistic user actions ---
 export async function toggleReaction(rawTrack, desired) {
@@ -281,6 +281,7 @@ export function openContextMenu(anchorEl, rawTrack, extra = {}) {
     menu.append(btn);
   };
 
+  addItem("Start Song Radio", ICONS.radio, () => startSongRadio(track));
   addItem("Play Next", ICONS.play, () => playNextInQueue(track));
   addItem("Add to Queue", ICONS.queue, () => addToQueue(track));
 
@@ -368,10 +369,10 @@ export function createSkeletonShelf(count = 4) {
   return shelf;
 }
 
-export function createTrackCard(rawTrack, queueList = null, { showProgress = false, resume = false, autoQueueRelated = false } = {}) {
+export function createTrackCard(rawTrack, queueList = null, { showProgress = false, resume = false, autoQueueRelated = false, rank = 0 } = {}) {
   const track = normalizeTrack(rawTrack);
   if (!track) return null;
-  const card = el("article", "media-card");
+  const card = el("article", `media-card${rank > 0 ? " is-ranked" : ""}`);
   card.dataset.trackId = track.id;
   if (state.currentTrack && state.currentTrack.id === track.id) card.classList.add("is-playing");
 
@@ -385,8 +386,18 @@ export function createTrackCard(rawTrack, queueList = null, { showProgress = fal
   coverBtn.append(playFab);
 
   const badge = sourceBadgeInfo(track);
-  const badgeEl = el("span", `track-badge cover-badge ${badge.className}`, badge.text);
-  coverBtn.append(badgeEl);
+  if (rank > 0) {
+    coverBtn.append(el("span", "chart-rank-badge", `#${rank}`));
+  } else {
+    const badgeEl = el("span", `track-badge cover-badge ${badge.className}`, badge.text);
+    badgeEl.title = badge.title || badge.text;
+    coverBtn.append(badgeEl);
+  }
+
+  const durText = track.durationLabel || (track.duration > 0 ? formatTime(track.duration) : "");
+  if (durText && (rank > 0 || track.source === "youtube")) {
+    coverBtn.append(el("span", "duration-pill", durText));
+  }
 
   if (showProgress && track.duration > 0 && track.progressSec > 0) {
     const pct = Math.min(100, Math.round((track.progressSec / track.duration) * 100));
@@ -410,17 +421,21 @@ export function createTrackCard(rawTrack, queueList = null, { showProgress = fal
   const titleBtn = el("button", "media-card-title", track.title);
   titleBtn.type = "button";
   titleBtn.addEventListener("click", startPlayback);
+  const subParts = rank > 0 ? [badge.text, track.artist] : [track.artist];
+  if (track.viewCountLabel) subParts.push(track.viewCountLabel);
+  else if (durText && rank === 0) subParts.push(durText);
+  const subLabel = subParts.join(" • ");
   const canOpenArtist = Boolean(track.artist && track.artist !== "Local audio" && track.artist !== "Unknown artist" && track.artist !== "YouTube");
   let artistEl;
   if (canOpenArtist) {
-    artistEl = el("button", "media-card-sub media-card-artist-btn", track.duration > 0 ? `${track.artist} • ${formatTime(track.duration)}` : track.artist);
+    artistEl = el("button", "media-card-sub media-card-artist-btn", subLabel);
     artistEl.type = "button";
     artistEl.addEventListener("click", (ev) => {
       ev.stopPropagation();
       document.dispatchEvent(new CustomEvent("amw:open-artist", { detail: { name: track.artist } }));
     });
   } else {
-    artistEl = el("p", "media-card-sub", track.duration > 0 ? `${track.artist} • ${formatTime(track.duration)}` : track.artist);
+    artistEl = el("p", "media-card-sub", subLabel);
   }
   textWrap.append(titleBtn, artistEl);
 
@@ -439,6 +454,41 @@ export function createTrackCard(rawTrack, queueList = null, { showProgress = fal
   return card;
 }
 
+export function createQuickPickCard(rawTrack, queueList = null) {
+  const track = normalizeTrack(rawTrack);
+  if (!track) return null;
+  const row = el("div", "quick-pick-card");
+  row.dataset.trackId = track.id;
+  if (state.currentTrack && state.currentTrack.id === track.id) row.classList.add("is-playing");
+
+  const mainBtn = el("button", "quick-pick-main");
+  mainBtn.type = "button";
+  const thumb = el("span", "quick-pick-thumb");
+  setArtwork(thumb, track.artwork);
+  const meta = el("span", "quick-pick-meta");
+  const badge = sourceBadgeInfo(track);
+  const subText = [badge.text, track.artist, track.viewCountLabel].filter(Boolean).join(" • ");
+  meta.append(
+    el("span", "quick-pick-title", track.title),
+    el("span", "quick-pick-sub", subText)
+  );
+  mainBtn.append(thumb, meta);
+  mainBtn.addEventListener("click", () => playTrack(track, queueList || [track], { autoQueueRelated: true }));
+
+  const radioBtn = el("button", "icon-button quick-pick-radio-btn");
+  radioBtn.type = "button";
+  radioBtn.title = "Start Song Radio";
+  radioBtn.setAttribute("aria-label", `Start radio for ${track.title}`);
+  radioBtn.append(svgIcon(ICONS.radio, 16));
+  radioBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    startSongRadio(track);
+  });
+
+  row.append(mainBtn, radioBtn);
+  return row;
+}
+
 export function createTrackRow(rawTrack, queueList = null, { showProgress = false, resume = false, autoQueueRelated = false, metaExtra = "", menuExtra = {}, trailing = null } = {}) {
   const track = normalizeTrack(rawTrack);
   if (!track) return null;
@@ -455,7 +505,9 @@ export function createTrackRow(rawTrack, queueList = null, { showProgress = fals
 
   const badge = sourceBadgeInfo(track);
   const sub = el("span", "track-row-sub");
-  sub.append(el("span", `track-badge inline-badge ${badge.className}`, badge.text));
+  const badgeEl = el("span", `track-badge inline-badge ${badge.className}`, badge.text);
+  badgeEl.title = badge.title || badge.text;
+  sub.append(badgeEl);
   const canOpenArtist = Boolean(track.artist && track.artist !== "Local audio" && track.artist !== "Unknown artist" && track.artist !== "YouTube");
   if (canOpenArtist) {
     const artistBtn = el("button", "track-row-artist track-row-artist-btn", metaExtra ? `${track.artist} • ${metaExtra}` : track.artist);

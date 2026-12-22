@@ -30,6 +30,127 @@ const TAMIL_TRENDING_SEEDS = [
   "ar rahman tamil"
 ];
 
+// Curated Tamil music autocomplete dictionary (zero YouTube quota used while typing)
+const TAMIL_SUGGEST_DICTIONARY = [
+  "Anirudh Ravichander hits",
+  "A.R. Rahman Tamil classics",
+  "Yuvan Shankar Raja melody",
+  "Harris Jayaraj love songs",
+  "G.V. Prakash Tamil hits",
+  "Santhosh Narayanan beats",
+  "Ilaiyaraaja 80s 90s hits",
+  "Sid Sriram Tamil songs",
+  "Hiphop Tamizha mass songs",
+  "Vijay Antony Tamil hits",
+  "D. Imman melody songs",
+  "Shreya Ghoshal Tamil hits",
+  "S.P. Balasubrahmanyam evergreen",
+  "Havoc Brothers Tamil songs",
+  "Sai Abhyankkar hits",
+  "Latest Tamil hit songs",
+  "Tamil melody love songs",
+  "Tamil mass kuthu songs",
+  "Tamil BGM instrumental",
+  "Tamil sad breakup songs",
+  "Tamil feel good songs",
+  "Tamil 90s evergreen melody",
+  "Tamil 2k kids vibe songs",
+  "Tamil lofi chill beats",
+  "Tamil gym workout mass",
+  "Munbe Vaa",
+  "Why This Kolaveri Di",
+  "Vaathi Coming",
+  "Arabic Kuthu",
+  "Hukum Tiger Ka Hukum",
+  "Naa Ready Leo",
+  "Katchi Sera",
+  "Aasa Kooda",
+  "Rowdy Baby",
+  "Kaathalae Kaathalae",
+  "Vaseegara",
+  "Uyire Uyire",
+  "Kanmani Anbodu",
+  "Ennodu Nee Irundhaal",
+  "Neeyum Naanum Anbe",
+  "Hosanna Vinnaithaandi Varuvaayaa",
+  "Kannathil Muthamittal",
+  "Pachai Nirame",
+  "Vennilave Vennilave",
+  "Poongatrile",
+  "Kadhal Sadugudu",
+  "Mukkala Mukkabla",
+  "Thalli Pogathey",
+  "Maruvaarthai Pesathey",
+  "High On Love Pyaar Prema Kaadhal",
+  "Enjoy Enjaami",
+  "Kanne Kalaimaane",
+  "Nenjukkul Peidhidum",
+  "Manasilaayo",
+  "Hunter Vantaar",
+  "Golden Sparrow",
+  "Matta GOAT",
+  "Whistle Podu"
+];
+
+const TRENDING_SEARCH_CHIPS = [
+  "Anirudh hits",
+  "A.R. Rahman",
+  "Tamil melody",
+  "Yuvan songs",
+  "Tamil BGM",
+  "Latest Tamil",
+  "Mass kuthu",
+  "Sid Sriram"
+];
+
+const TRENDING_CATEGORY_SEEDS = Object.freeze({
+  tamil: "latest tamil hit songs",
+  new: "new tamil songs 2025 2026",
+  melody: "tamil melody hit songs",
+  love: "tamil love romantic songs",
+  mass: "tamil mass kuthu dance songs",
+  bgm: "tamil movie bgm instrumental theme"
+});
+
+function parseIsoDurationSec(iso) {
+  if (typeof iso !== "string" || !iso) return 0;
+  const m = iso.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return 0;
+  const hours = Number(m[1] || 0);
+  const mins = Number(m[2] || 0);
+  const secs = Number(m[3] || 0);
+  const total = hours * 3600 + mins * 60 + secs;
+  return Number.isFinite(total) && total > 0 ? total : 0;
+}
+
+function formatDurationLabel(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+function formatViewCount(rawCount) {
+  const num = Number(rawCount);
+  if (!Number.isFinite(num) || num < 0) return "";
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(num >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, "")}B views`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(num >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M views`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 100_000 ? 0 : 1).replace(/\.0$/, "")}K views`;
+  return `${Math.floor(num)} views`;
+}
+
+function normalizeTitleFingerprint(title) {
+  return decodeHtmlEntities(String(title || ""))
+    .replace(/[\(\[\{][^)\]\}]*[\)\]\}]/g, " ")
+    .replace(/\b(?:official|video|audio|lyrical?|full\s*song|full\s*video|hd|4k|8k|hq|uhd|mv|remix|version|song|tamil|movie)\b/gi, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/\s+/g, " ");
+}
+
 function safeHttpsUrl(value) {
   if (typeof value !== "string" || !value.trim()) return "";
   try {
@@ -271,15 +392,25 @@ function normalizeAudiusItem(item) {
   };
 }
 
-function normalizeYoutubeItem(item) {
+function normalizeYoutubeItem(item, rank = 0) {
   if (!item || typeof item !== "object") return null;
-  const videoId = item.id && typeof item.id.videoId === "string" ? item.id.videoId : "";
+  const videoId = typeof item.id === "string"
+    ? item.id
+    : (item.id && typeof item.id.videoId === "string" ? item.id.videoId : "");
   if (!YT_VIDEO_ID_PATTERN.test(videoId)) return null;
   const snippet = item.snippet && typeof item.snippet === "object" ? item.snippet : {};
   const thumbs = snippet.thumbnails && typeof snippet.thumbnails === "object" ? snippet.thumbnails : {};
-  const thumbUrl = (thumbs.high && thumbs.high.url) ||
+  const thumbUrl = (thumbs.maxres && thumbs.maxres.url) ||
+    (thumbs.high && thumbs.high.url) ||
     (thumbs.medium && thumbs.medium.url) ||
     (thumbs.default && thumbs.default.url) || "";
+  const durationSec = item.contentDetails && item.contentDetails.duration
+    ? parseIsoDurationSec(item.contentDetails.duration)
+    : 0;
+  const viewCountRaw = item.statistics && item.statistics.viewCount !== undefined
+    ? Number(item.statistics.viewCount)
+    : 0;
+  const viewCount = Number.isFinite(viewCountRaw) && viewCountRaw >= 0 ? viewCountRaw : 0;
   return {
     id: `youtube-${videoId}`,
     source: "youtube",
@@ -288,7 +419,11 @@ function normalizeYoutubeItem(item) {
     artist: decodeHtmlEntities(asText(snippet.channelTitle, "YouTube")),
     album: "",
     artwork_url: safeHttpsUrl(thumbUrl) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    duration_sec: 0,
+    duration_sec: durationSec,
+    duration_label: formatDurationLabel(durationSec),
+    view_count: viewCount,
+    view_count_label: viewCount > 0 ? formatViewCount(viewCount) : "",
+    rank: rank > 0 ? rank : 0,
     stream_url: "",
     external_url: `https://www.youtube.com/watch?v=${videoId}`
   };
@@ -315,15 +450,15 @@ function parseYoutubeError(status, body) {
   return `YouTube search failed (HTTP ${status}).`;
 }
 
-async function searchItunes(query) {
+async function searchItunes(query, { limit = 15, timeoutMs = 3800 } = {}) {
   const norm = db.normalizeQuery(query);
-  const cacheKey = `search:itunes:IN:${norm}`;
+  const cacheKey = `search:itunes:IN:${limit}:${norm}`;
   const cached = readCache(cacheKey);
   if (cached) return { tracks: cached, cached: true };
 
   // country=IN prioritizes Indian & Tamil catalogs reliably
-  const params = new URLSearchParams({ term: query, country: "IN", entity: "song", limit: "15" });
-  const { response, body } = await fetchJsonWithTimeout(`https://itunes.apple.com/search?${params}`, 3800);
+  const params = new URLSearchParams({ term: query, country: "IN", media: "music", entity: "song", limit: String(limit) });
+  const { response, body } = await fetchJsonWithTimeout(`https://itunes.apple.com/search?${params}`, timeoutMs);
   if (!response.ok) throw new Error(`iTunes search failed (HTTP ${response.status}).`);
   const tracks = (body && Array.isArray(body.results) ? body.results : [])
     .map(normalizeItunesItem)
@@ -332,20 +467,167 @@ async function searchItunes(query) {
   return { tracks, cached: false };
 }
 
-async function searchAudius(query) {
+async function searchAudius(query, { timeoutMs = 3800 } = {}) {
   const norm = db.normalizeQuery(query);
   const cacheKey = `search:audius:${norm}`;
   const cached = readCache(cacheKey);
   if (cached) return { tracks: cached, cached: true };
 
   const params = new URLSearchParams({ query, app_name: APP_NAME });
-  const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/search?${params}`, 3800);
+  const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/search?${params}`, timeoutMs);
   if (!response.ok) throw new Error(`Audius search failed (HTTP ${response.status}).`);
   const tracks = (body && Array.isArray(body.data) ? body.data : [])
     .map(normalizeAudiusItem)
     .filter(Boolean);
   writeCache(cacheKey, "audius", tracks, Math.min(CACHE_TTL_MS, 6 * 60 * 60 * 1000));
   return { tracks, cached: false };
+}
+
+// Quota-efficient real YouTube India Music Trending chart (videos.list costs 1 unit vs 100 for search.list)
+async function fetchYoutubeIndiaMusicChart(maxResults = 25) {
+  if (!YOUTUBE_API_KEY) {
+    return { disabled: true, tracks: [], cached: false, error: "YOUTUBE_API_KEY is not configured." };
+  }
+  const cacheKey = `yt:chart:IN:10:${maxResults}`;
+  const cached = readCache(cacheKey);
+  if (cached) return { disabled: false, tracks: cached, cached: true, error: null };
+
+  const params = new URLSearchParams({
+    part: "snippet,contentDetails,statistics",
+    chart: "mostPopular",
+    videoCategoryId: "10",
+    regionCode: "IN",
+    maxResults: String(maxResults),
+    key: YOUTUBE_API_KEY
+  });
+  const { response, body } = await fetchJsonWithTimeout(`https://www.googleapis.com/youtube/v3/videos?${params}`, 3800);
+  if (!response.ok) throw new Error(parseYoutubeError(response.status, body));
+  const tracks = (body && Array.isArray(body.items) ? body.items : [])
+    .map((item, idx) => normalizeYoutubeItem(item, idx + 1))
+    .filter(Boolean);
+  if (tracks.length) {
+    writeCache(cacheKey, "youtube_chart", tracks, Math.min(CACHE_TTL_MS, 60 * 60 * 1000));
+    try { db.upsertTracks(tracks); } catch { /* ignore */ }
+  }
+  return { disabled: false, tracks, cached: false, error: null };
+}
+
+async function fetchAudiusTrending(limit = 20) {
+  const cacheKey = `audius:trending:${limit}`;
+  const cached = readCache(cacheKey);
+  if (cached) return { tracks: cached, cached: true };
+
+  const params = new URLSearchParams({ app_name: APP_NAME, limit: String(limit) });
+  const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/trending?${params}`, 3500);
+  if (!response.ok) throw new Error(`Audius trending failed (HTTP ${response.status}).`);
+  const tracks = (body && Array.isArray(body.data) ? body.data : [])
+    .map(normalizeAudiusItem)
+    .filter(Boolean);
+  if (tracks.length) {
+    writeCache(cacheKey, "audius_trending", tracks, Math.min(CACHE_TTL_MS, 60 * 60 * 1000));
+    try { db.upsertTracks(tracks); } catch { /* ignore */ }
+  }
+  return { tracks, cached: false };
+}
+
+// Live YouTube-style suggestions (NEVER calls YouTube Data API search quota!)
+async function getLiveSuggestions(prefix = "", limit = 10) {
+  const raw = String(prefix || "").trim().slice(0, 120);
+  const norm = db.normalizeQuery(raw);
+  const localDbSuggestions = db.getSuggestions(raw, 6);
+
+  if (!norm) {
+    return {
+      query: raw,
+      trendingQueries: TRENDING_SEARCH_CHIPS,
+      suggestions: localDbSuggestions.slice(0, limit)
+    };
+  }
+
+  const cacheKey = `suggest:v2:${norm}`;
+  const cached = readCache(cacheKey);
+  if (cached) {
+    // Merge fresh local history hits in front of cached public live suggestions
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...localDbSuggestions, ...cached]) {
+      const k = `${item.type === "history" ? "h" : "q"}:${db.normalizeQuery(item.text)}`;
+      if (!item.text || seen.has(k)) continue;
+      seen.add(k);
+      merged.push(item);
+      if (merged.length >= limit) break;
+    }
+    return { query: raw, trendingQueries: TRENDING_SEARCH_CHIPS, suggestions: merged };
+  }
+
+  const scorePhrase = (phrase) => {
+    const h = db.normalizeQuery(phrase);
+    if (!h) return 0;
+    if (h.startsWith(norm)) return 4;
+    const words = h.split(/[\s\-–—_.,()[\]{}|/]+/).filter(Boolean);
+    if (words.some((w) => w.startsWith(norm))) return 3;
+    if (h.includes(norm)) return 2;
+    // Light fuzzy match: all query tokens (len >= 2) appear somewhere
+    const qTokens = norm.split(/\s+/).filter((t) => t.length >= 2);
+    if (qTokens.length > 1 && qTokens.every((t) => h.includes(t))) return 1;
+    return 0;
+  };
+
+  const dictMatches = TAMIL_SUGGEST_DICTIONARY
+    .map((text, idx) => ({ text, score: scorePhrase(text), idx }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, 6)
+    .map((entry) => ({ type: "query", text: entry.text }));
+
+  let liveItems = [];
+  if (norm.length >= 2) {
+    const [itunesRes, audiusRes] = await Promise.allSettled([
+      searchItunes(raw, { limit: 6, timeoutMs: 2500 }),
+      searchAudius(raw, { timeoutMs: 2500 })
+    ]);
+    const itTracks = itunesRes.status === "fulfilled" ? itunesRes.value.tracks.slice(0, 5) : [];
+    const auTracks = audiusRes.status === "fulfilled" ? audiusRes.value.tracks.slice(0, 3) : [];
+    for (const t of [...itTracks, ...auTracks]) {
+      liveItems.push({
+        type: "track",
+        text: t.title,
+        artist: t.artist,
+        trackId: t.id,
+        source: t.source
+      });
+    }
+  }
+
+  const publicSuggestions = [];
+  const seenPublic = new Set();
+  for (const item of [...dictMatches, ...liveItems]) {
+    const k = db.normalizeQuery(item.text);
+    if (!k || seenPublic.has(k)) continue;
+    seenPublic.add(k);
+    publicSuggestions.push(item);
+    if (publicSuggestions.length >= 10) break;
+  }
+
+  if (publicSuggestions.length) {
+    writeCache(cacheKey, "suggest", publicSuggestions, 10 * 60 * 1000);
+  }
+
+  const merged = [];
+  const seen = new Set();
+  for (const item of [...localDbSuggestions, ...publicSuggestions]) {
+    const k = `${item.type === "history" ? "h" : "q"}:${db.normalizeQuery(item.text)}`;
+    if (!item.text || seen.has(k)) continue;
+    seen.add(k);
+    merged.push(item);
+    if (merged.length >= limit) break;
+  }
+
+  return {
+    query: raw,
+    trendingQueries: TRENDING_SEARCH_CHIPS,
+    suggestions: merged
+  };
 }
 
 async function searchYoutube(query, maxResults = 10) {
@@ -477,62 +759,200 @@ async function unifiedSearch(query, source = "all") {
   };
 }
 
-async function getTrendingTracks() {
-  // Rotate Tamil seed queries by hour bucket so the Home/Explore showcase stays fresh & quota-safe
+function dedupeNearDuplicateTracks(tracks, excludedIds = new Set(), excludedTitleFps = new Set()) {
+  const seenIds = new Set(excludedIds);
+  const seenFps = new Set(excludedTitleFps);
+  const out = [];
+  for (const t of tracks) {
+    if (!t || !t.id || seenIds.has(t.id)) continue;
+    const fp = normalizeTitleFingerprint(t.title);
+    if (fp && fp.length >= 4 && seenFps.has(fp)) continue;
+    seenIds.add(t.id);
+    if (fp && fp.length >= 4) seenFps.add(fp);
+    out.push(t);
+  }
+  return out;
+}
+
+async function getTrendingTracks(rawCategory = "all") {
+  const category = String(rawCategory || "all").trim().toLocaleLowerCase();
+  const safeCategory = ["all", "tamil", "india", "new", "melody", "love", "mass", "bgm", "bgplay"].includes(category)
+    ? category
+    : "all";
+
+  // Dedicated BG Play Trending (Audius)
+  if (safeCategory === "bgplay") {
+    const cacheKey = "trending:cat:bgplay:v3";
+    const cached = readCache(cacheKey);
+    if (cached) {
+      return {
+        category: safeCategory,
+        tracks: cached,
+        chartTracks: [],
+        bgPlayTracks: cached,
+        quickPicks: cached.slice(0, 10),
+        seedQuery: "audius trending",
+        source: "audius_trending",
+        cached: true,
+        warning: null
+      };
+    }
+    const [auTrendRes, auTamilRes] = await Promise.allSettled([
+      fetchAudiusTrending(20),
+      searchAudius("tamil")
+    ]);
+    const auTrend = auTrendRes.status === "fulfilled" ? auTrendRes.value.tracks : [];
+    const auTamil = auTamilRes.status === "fulfilled" ? auTamilRes.value.tracks : [];
+    const merged = dedupeNearDuplicateTracks(sortByTamilPriority([...auTamil, ...auTrend], true)).slice(0, 24);
+    if (merged.length) {
+      writeCache(cacheKey, "audius_trending", merged, Math.min(CACHE_TTL_MS, 60 * 60 * 1000));
+    }
+    return {
+      category: safeCategory,
+      tracks: merged,
+      chartTracks: [],
+      bgPlayTracks: merged,
+      quickPicks: merged.slice(0, 10),
+      seedQuery: "tamil bg play",
+      source: merged.length ? "audius_trending" : "none",
+      cached: false,
+      warning: merged.length ? null : "BG Play trending tracks are temporarily unavailable."
+    };
+  }
+
+  // Category-specific curated moods (new, melody, love, mass, bgm, tamil)
+  if (safeCategory !== "all" && safeCategory !== "india") {
+    const seedQuery = TRENDING_CATEGORY_SEEDS[safeCategory] || TAMIL_TRENDING_SEEDS[0];
+    const cacheKey = `trending:cat:${safeCategory}:v3`;
+    const cached = readCache(cacheKey);
+    if (cached) {
+      return {
+        category: safeCategory,
+        tracks: cached.tracks,
+        chartTracks: cached.chartTracks || [],
+        bgPlayTracks: cached.bgPlayTracks || [],
+        quickPicks: cached.tracks.slice(0, 10),
+        seedQuery,
+        source: `category_${safeCategory}`,
+        cached: true,
+        warning: null
+      };
+    }
+
+    const [ytRes, itunesRes, audiusRes, chartRes] = await Promise.allSettled([
+      YOUTUBE_API_KEY ? searchYoutube(seedQuery, 12) : Promise.resolve({ disabled: true, tracks: [] }),
+      searchItunes(seedQuery),
+      searchAudius(seedQuery),
+      safeCategory === "tamil" ? fetchYoutubeIndiaMusicChart(25) : Promise.resolve({ disabled: true, tracks: [] })
+    ]);
+
+    const chartAll = chartRes.status === "fulfilled" && !chartRes.value.disabled ? chartRes.value.tracks : [];
+    const tamilChart = chartAll.filter((t) => scoreTamilRelevance(t) > 0);
+    const ytTracks = ytRes.status === "fulfilled" && !ytRes.value.disabled ? ytRes.value.tracks : [];
+    const audiusTracks = audiusRes.status === "fulfilled" ? audiusRes.value.tracks : [];
+    const itunesTracks = itunesRes.status === "fulfilled" ? itunesRes.value.tracks : [];
+
+    const ranked = dedupeNearDuplicateTracks(
+      sortByTamilPriority([...tamilChart, ...ytTracks, ...audiusTracks, ...itunesTracks], true)
+    ).slice(0, 24);
+    const bgPlayTracks = dedupeNearDuplicateTracks([...audiusTracks, ...itunesTracks]).slice(0, 14);
+
+    if (ranked.length) {
+      const bundle = { tracks: ranked, chartTracks: tamilChart.slice(0, 12), bgPlayTracks };
+      writeCache(cacheKey, `category_${safeCategory}`, bundle, Math.min(CACHE_TTL_MS, 2 * 60 * 60 * 1000));
+      try { db.upsertTracks(ranked); } catch { /* ignore */ }
+      return {
+        category: safeCategory,
+        tracks: ranked,
+        chartTracks: bundle.chartTracks,
+        bgPlayTracks,
+        quickPicks: ranked.slice(0, 10),
+        seedQuery,
+        source: `category_${safeCategory}`,
+        cached: false,
+        warning: null
+      };
+    }
+  }
+
+  // "all" or "india": Real YouTube India Music Trending Chart + Tamil Hits + BG Play Trending (Audius)
   const seedIndex = Math.floor(Date.now() / (2 * 60 * 60 * 1000)) % TAMIL_TRENDING_SEEDS.length;
   const seedQuery = TAMIL_TRENDING_SEEDS[seedIndex];
-  const cacheKey = `trending:tamil:v2:${seedIndex}`;
+  const cacheKey = `trending:chart:${safeCategory}:v3:${seedIndex}`;
   const cached = readCache(cacheKey);
   if (cached) {
-    return { tracks: cached, seedQuery, source: "tamil_curated", cached: true, warning: null };
+    return {
+      category: safeCategory,
+      tracks: cached.tracks,
+      chartTracks: cached.chartTracks || [],
+      bgPlayTracks: cached.bgPlayTracks || [],
+      quickPicks: cached.quickPicks || cached.tracks.slice(0, 10),
+      seedQuery,
+      source: cached.source || "youtube_chart_and_tamil",
+      cached: true,
+      warning: null
+    };
   }
 
-  const [ytRes, itunesRes, audiusRes] = await Promise.allSettled([
-    YOUTUBE_API_KEY ? searchYoutube(seedQuery, 10) : Promise.resolve({ disabled: true, tracks: [] }),
+  const [chartRes, itunesRes, audiusRes, auTrendRes] = await Promise.allSettled([
+    fetchYoutubeIndiaMusicChart(25),
     searchItunes(seedQuery),
-    searchAudius(seedQuery)
+    searchAudius(seedQuery),
+    fetchAudiusTrending(16)
   ]);
 
-  const ytTracks = ytRes.status === "fulfilled" && !ytRes.value.disabled ? ytRes.value.tracks : [];
+  const chartTracksRaw = chartRes.status === "fulfilled" && !chartRes.value.disabled ? chartRes.value.tracks : [];
   const itunesTracks = itunesRes.status === "fulfilled" ? itunesRes.value.tracks : [];
-  const audiusTracks = audiusRes.status === "fulfilled" ? audiusRes.value.tracks : [];
+  const audiusSearch = audiusRes.status === "fulfilled" ? audiusRes.value.tracks : [];
+  const audiusTrend = auTrendRes.status === "fulfilled" ? auTrendRes.value.tracks : [];
 
-  const merged = sortByTamilPriority([...ytTracks, ...audiusTracks, ...itunesTracks], true);
-  const deduped = [];
-  const seen = new Set();
-  for (const t of merged) {
-    if (seen.has(t.id)) continue;
-    seen.add(t.id);
-    deduped.push(t);
+  const chartTracks = safeCategory === "india"
+    ? chartTracksRaw.slice(0, 20)
+    : sortByTamilPriority(chartTracksRaw, true).map((t, i) => ({ ...t, rank: i + 1 })).slice(0, 18);
+
+  const bgPlayTracks = dedupeNearDuplicateTracks(
+    sortByTamilPriority([...audiusSearch, ...audiusTrend], true)
+  ).slice(0, 14);
+
+  const combined = dedupeNearDuplicateTracks(
+    safeCategory === "india"
+      ? [...chartTracks, ...audiusSearch, ...itunesTracks]
+      : sortByTamilPriority([...chartTracks, ...audiusSearch, ...itunesTracks, ...audiusTrend], true)
+  ).slice(0, 25);
+
+  // Quick Picks: balanced mix of BG Play (Audius), iTunes, and YouTube chart hits
+  const quickPicks = dedupeNearDuplicateTracks([
+    ...audiusSearch.slice(0, 3),
+    ...itunesTracks.slice(0, 4),
+    ...chartTracks.slice(0, 4),
+    ...audiusTrend.slice(0, 3)
+  ]).slice(0, 10);
+
+  if (combined.length) {
+    const source = chartTracks.length ? "youtube_chart_and_tamil" : "tamil_curated";
+    const bundle = { tracks: combined, chartTracks, bgPlayTracks, quickPicks, source };
+    writeCache(cacheKey, source, bundle, Math.min(CACHE_TTL_MS, 60 * 60 * 1000));
+    try { db.upsertTracks(combined); } catch { /* ignore */ }
+    return {
+      category: safeCategory,
+      tracks: combined,
+      chartTracks,
+      bgPlayTracks,
+      quickPicks,
+      seedQuery,
+      source,
+      cached: false,
+      warning: null
+    };
   }
-
-  if (deduped.length) {
-    const topTracks = deduped.slice(0, 20);
-    writeCache(cacheKey, "tamil_trending", topTracks, Math.min(CACHE_TTL_MS, 2 * 60 * 60 * 1000));
-    try { db.upsertTracks(topTracks); } catch { /* ignore */ }
-    return { tracks: topTracks, seedQuery, source: "tamil_curated", cached: false, warning: null };
-  }
-
-  // Fallback to general Audius trending or cached catalog
-  try {
-    const params = new URLSearchParams({ app_name: APP_NAME, limit: "20" });
-    const { response, body } = await fetchJsonWithTimeout(`https://api.audius.co/v1/tracks/trending?${params}`, 3800);
-    if (response.ok) {
-      const tracks = sortByTamilPriority(
-        (body && Array.isArray(body.data) ? body.data : []).map(normalizeAudiusItem).filter(Boolean),
-        true
-      );
-      if (tracks.length) {
-        writeCache(cacheKey, "audius", tracks, Math.min(CACHE_TTL_MS, 2 * 60 * 60 * 1000));
-        try { db.upsertTracks(tracks); } catch { /* ignore */ }
-        return { tracks, seedQuery: "audius trending", source: "audius", cached: false, warning: null };
-      }
-    }
-  } catch { /* fallback below */ }
 
   const fallback = db.getRecentCatalogFallback(15);
   return {
+    category: safeCategory,
     tracks: fallback,
+    chartTracks: [],
+    bgPlayTracks: fallback.filter((t) => t.source === "audius"),
+    quickPicks: fallback.slice(0, 10),
     seedQuery,
     source: fallback.length ? "catalog_fallback" : "none",
     cached: false,
@@ -540,81 +960,130 @@ async function getTrendingTracks() {
   };
 }
 
-function buildRelatedSearchQuery(target) {
+function buildRelatedSearchQueries(target) {
   const cleaned = cleanYoutubeTitleForLyrics(target.title, target.artist);
-  const artist = cleaned.artist && !/^(youtube|unknown artist|local audio)$/i.test(cleaned.artist)
+  const artist = cleaned.artist && !/^(youtube|unknown artist|local audio|various artists)$/i.test(cleaned.artist)
     ? cleaned.artist
     : "";
+  const album = target.album && !/^(single|original motion picture|soundtrack|youtube)$/i.test(target.album)
+    ? String(target.album).replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim()
+    : "";
   const explicitOther = hasExplicitOtherLanguage(`${target.title} ${target.artist} ${target.album || ""}`);
+  const langSuffix = explicitOther ? "" : " tamil";
+
   const keywordPart = cleaned.title
     .split(/[\s\-–—]+/)
     .filter((w) => w.length >= 3)
     .slice(0, 2)
     .join(" ");
 
-  let q = artist || keywordPart || target.title;
-  if (!explicitOther && !/\btamil\b/i.test(q) && !TAMIL_UNICODE_PATTERN.test(q)) {
-    q = `${q} tamil`;
+  const primaryBase = artist || album || keywordPart || target.title;
+  let primaryQuery = primaryBase;
+  if (!explicitOther && !/\btamil\b/i.test(primaryQuery) && !TAMIL_UNICODE_PATTERN.test(primaryQuery)) {
+    primaryQuery = `${primaryQuery}${langSuffix}`;
   }
-  return q.trim().slice(0, 100);
+  primaryQuery = primaryQuery.trim().slice(0, 100);
+
+  let secondaryQuery = "";
+  if (album && artist && !album.toLocaleLowerCase().includes(artist.toLocaleLowerCase())) {
+    secondaryQuery = `${album}${!explicitOther && !/\btamil\b/i.test(album) ? " tamil" : ""}`.trim().slice(0, 100);
+  } else if (!explicitOther) {
+    secondaryQuery = "tamil melody hit songs";
+  }
+
+  return {
+    primaryQuery,
+    secondaryQuery: secondaryQuery && secondaryQuery.toLocaleLowerCase() !== primaryQuery.toLocaleLowerCase() ? secondaryQuery : "",
+    cleanedTitle: cleaned.title,
+    cleanedArtist: artist,
+    album,
+    explicitOther
+  };
 }
 
-async function getRelatedWithFallback({ trackId, title = "", artist = "", source = "", limit = 12 }) {
-  const safeLimit = Math.min(25, Math.max(1, Number(limit) || 12));
+async function getRelatedWithFallback({ trackId, title = "", artist = "", album = "", source = "", videoId = "", excludeIds = [], limit = 15 }) {
+  const safeLimit = Math.min(30, Math.max(1, Number(limit) || 15));
   const disliked = db.getDislikedTrackIds();
-  let local = db.getRelatedTracks(trackId, safeLimit);
+  const excludedSet = new Set([trackId, ...(videoId ? [`youtube-${videoId}`] : []), ...(Array.isArray(excludeIds) ? excludeIds : [])].filter(Boolean));
+  const excludedTitleFps = new Set();
+  const seedFp = normalizeTitleFingerprint(title);
+  if (seedFp && seedFp.length >= 4) excludedTitleFps.add(seedFp);
 
+  let local = trackId ? db.getRelatedTracks(trackId, safeLimit) : null;
   const targetTrack = (local && local.track) || (title ? {
-    id: trackId,
+    id: trackId || `seed-${db.normalizeQuery(title).slice(0, 24)}`,
     source: source || "youtube",
     title,
     artist,
-    album: ""
+    album
   } : null);
 
   if (!targetTrack) return null;
+  const targetFp = normalizeTitleFingerprint(targetTrack.title);
+  if (targetFp && targetFp.length >= 4) excludedTitleFps.add(targetFp);
 
-  const existingIds = new Set([trackId]);
-  const combined = [];
+  const info = buildRelatedSearchQueries(targetTrack);
+  const rankRelated = (candidates) => {
+    const artistLower = info.cleanedArtist.toLocaleLowerCase();
+    const albumLower = info.album.toLocaleLowerCase();
+    return candidates
+      .map((item, idx) => {
+        const iArtist = String(item.artist || "").toLocaleLowerCase();
+        const iTitle = String(item.title || "").toLocaleLowerCase();
+        const iAlbum = String(item.album || "").toLocaleLowerCase();
+        let score = 0;
+        if (artistLower && (iArtist === artistLower || iArtist.includes(artistLower))) score += 12;
+        if (albumLower && albumLower.length >= 3 && (iAlbum.includes(albumLower) || iTitle.includes(albumLower))) score += 10;
+        if (!info.explicitOther) score += scoreTamilRelevance(item);
+        if (item.source === "audius") score += 2; // slight boost for lock-screen/BG-safe playback
+        return { item, idx, score };
+      })
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((e) => e.item);
+  };
+
+  let pool = [];
   if (local && Array.isArray(local.related)) {
-    for (const item of local.related) {
-      if (existingIds.has(item.id) || disliked.has(item.id)) continue;
-      existingIds.add(item.id);
-      combined.push(item);
-    }
+    pool.push(...local.related);
   }
 
-  // If fewer than 10 local related songs exist, run a lightweight cached upstream search
-  if (combined.length < 10 && targetTrack.source !== "local") {
-    const relatedQuery = buildRelatedSearchQuery(targetTrack);
-    const cacheKey = `related:${db.normalizeQuery(relatedQuery)}`;
+  if (targetTrack.source !== "local") {
+    const cacheKey = `related:v3:${db.normalizeQuery(info.primaryQuery)}|${db.normalizeQuery(info.secondaryQuery)}`;
     let upstreamTracks = readCache(cacheKey);
     if (!upstreamTracks) {
-      const [ytRes, itunesRes, audiusRes] = await Promise.allSettled([
-        YOUTUBE_API_KEY ? searchYoutube(relatedQuery, 8) : Promise.resolve({ disabled: true, tracks: [] }),
-        searchItunes(relatedQuery),
-        searchAudius(relatedQuery)
-      ]);
-      const yt = ytRes.status === "fulfilled" && !ytRes.value.disabled ? ytRes.value.tracks : [];
-      const it = itunesRes.status === "fulfilled" ? itunesRes.value.tracks : [];
-      const au = audiusRes.status === "fulfilled" ? audiusRes.value.tracks : [];
-      upstreamTracks = sortByTamilPriority([...yt, ...au, ...it], !hasExplicitOtherLanguage(relatedQuery));
+      const tasks = [
+        YOUTUBE_API_KEY ? searchYoutube(info.primaryQuery, 10) : Promise.resolve({ disabled: true, tracks: [] }),
+        searchItunes(info.primaryQuery, { limit: 12 }),
+        searchAudius(info.primaryQuery)
+      ];
+      if (info.secondaryQuery) {
+        tasks.push(searchItunes(info.secondaryQuery, { limit: 8 }));
+        tasks.push(searchAudius(info.secondaryQuery));
+      }
+      const results = await Promise.allSettled(tasks);
+      const gathered = [];
+      for (const r of results) {
+        if (r.status === "fulfilled" && !r.value.disabled && Array.isArray(r.value.tracks)) {
+          gathered.push(...r.value.tracks);
+        }
+      }
+      upstreamTracks = dedupeNearDuplicateTracks(rankRelated(gathered));
       if (upstreamTracks.length) {
         writeCache(cacheKey, "related", upstreamTracks, Math.min(CACHE_TTL_MS, 12 * 60 * 60 * 1000));
         try { db.upsertTracks(upstreamTracks); } catch { /* ignore */ }
       }
     }
-    for (const item of upstreamTracks || []) {
-      if (existingIds.has(item.id) || disliked.has(item.id)) continue;
-      existingIds.add(item.id);
-      combined.push(item);
-      if (combined.length >= safeLimit) break;
+    if (Array.isArray(upstreamTracks)) {
+      pool.push(...upstreamTracks);
     }
   }
 
+  const filtered = pool.filter((item) => item && item.id && !disliked.has(item.id));
+  const rankedFinal = dedupeNearDuplicateTracks(rankRelated(filtered), excludedSet, excludedTitleFps);
+
   return {
     track: targetTrack,
-    related: combined.slice(0, safeLimit)
+    related: rankedFinal.slice(0, safeLimit)
   };
 }
 
@@ -775,11 +1244,15 @@ async function getArtistTracks(artistName) {
 
 module.exports = Object.freeze({
   unifiedSearch,
+  getLiveSuggestions,
   getTrendingTracks,
   getArtistTracks,
   getRelatedWithFallback,
   fetchLyrics,
   cleanYoutubeTitleForLyrics,
   scoreTamilRelevance,
-  shouldBiasQueryToTamil
+  shouldBiasQueryToTamil,
+  parseIsoDurationSec,
+  formatViewCount,
+  TRENDING_SEARCH_CHIPS
 });

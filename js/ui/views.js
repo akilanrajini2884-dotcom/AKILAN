@@ -8,12 +8,34 @@ import {
 import { TAMIL_ARTISTS, artistInitials, artistGradient } from "../artists-data.js";
 import { playTrack, clearCurrentIfLocalDeleted } from "../player.js";
 import {
+  isNativeAudioAvailable, nativeImportLocalAudio, nativeReleaseLocalAudioPermission
+} from "../nativeAudioBridge.js";
+import {
   createTrackCard, createTrackRow, createSkeletonShelf,
-  toggleFollowArtist
+  createQuickPickCard, toggleFollowArtist
 } from "./cards.js";
 import { runSearchQuery } from "./search.js";
 
 let mainEl = null;
+const navStack = [];
+
+function snapshotNavState() {
+  return {
+    view: state.view,
+    libraryTab: state.libraryTab,
+    activeArtistName: state.activeArtistName || ""
+  };
+}
+
+function pushNavState() {
+  const cur = snapshotNavState();
+  const top = navStack[navStack.length - 1];
+  if (top && top.view === cur.view && top.libraryTab === cur.libraryTab && top.activeArtistName === cur.activeArtistName) {
+    return;
+  }
+  navStack.push(cur);
+  if (navStack.length > 20) navStack.shift();
+}
 
 export function setMainContainer(container) {
   mainEl = container;
@@ -83,11 +105,61 @@ function buildYoutubeLinkBar() {
 function buildCardShelf(tracks, options = {}) {
   const shelf = el("div", "card-shelf");
   const list = tracks.map(normalizeTrack).filter(Boolean);
-  for (const track of list) {
-    const card = createTrackCard(track, list, options);
+  list.forEach((track, idx) => {
+    const card = createTrackCard(track, list, {
+      ...options,
+      rank: options.ranked ? idx + 1 : 0
+    });
     if (card) shelf.append(card);
-  }
+  });
   return shelf;
+}
+
+function buildQuickPicksGrid(tracks) {
+  const grid = el("div", "quick-picks-grid");
+  const list = tracks.map(normalizeTrack).filter(Boolean).slice(0, 10);
+  for (const track of list) {
+    const card = createQuickPickCard(track, list);
+    if (card) grid.append(card);
+  }
+  return grid;
+}
+
+const HOME_MOOD_CHIPS = [
+  ["all", "All"],
+  ["india", "Trending"],
+  ["tamil", "Tamil Hits"],
+  ["new", "New Releases"],
+  ["melody", "Melody"],
+  ["mass", "Mass / Kuthu"],
+  ["bgm", "BGM"],
+  ["love", "Love"],
+  ["bgplay", "BG Play"]
+];
+
+let becauseAbort = null;
+
+async function loadBecauseYouListened(recentTrack) {
+  if (!recentTrack || recentTrack.source === "local") return;
+  if (state.becauseYouListened && state.becauseYouListened.seedId === recentTrack.id) return;
+  if (becauseAbort) becauseAbort.abort();
+  const controller = new AbortController();
+  becauseAbort = controller;
+  try {
+    const res = await api.related(recentTrack, 12, { excludeIds: [recentTrack.id], signal: controller.signal });
+    if (controller.signal.aborted) return;
+    const tracks = (res && Array.isArray(res.related) ? res.related : []).map(normalizeTrack).filter(Boolean);
+    if (tracks.length) {
+      state.becauseYouListened = {
+        seedId: recentTrack.id,
+        label: recentTrack.artist && !/^(youtube|unknown artist|local audio)$/i.test(recentTrack.artist)
+          ? recentTrack.artist
+          : recentTrack.title,
+        tracks
+      };
+      if (state.view === "home") renderHomeView();
+    }
+  } catch { /* graceful silent fallback */ }
 }
 
 function trackIdsSignature(list) {
@@ -124,56 +196,58 @@ function buildTamilArtistsShelf() {
   return shelf;
 }
 
-// --- HOME VIEW (SWR instant <100ms render) ---
-export async function loadHomeFeed() {
-  const cached = api.getCachedHome();
-  const prevSig = state.homeData ? `${trackIdsSignature(state.homeData.trending)}|${trackIdsSignature(state.homeData.continueListening)}|${trackIdsSignature(state.homeData.recentlyPlayed)}` : "";
+// --- HOME VIEW (SWR instant <100ms render + Mood Chips + Charts + Quick Picks) ---
+function normalizeHomeBundle(data, fallbackCategory = "all") {
+  return {
+    category: data.category || fallbackCategory,
+    continueListening: (data.continueListening || []).map(normalizeTrack).filter(Boolean),
+    recentlyPlayed: (data.recentlyPlayed || []).map(normalizeTrack).filter(Boolean),
+    mostPlayed: (data.mostPlayed || []).map(normalizeTrack).filter(Boolean),
+    recommended: (data.recommended || []).map(normalizeTrack).filter(Boolean),
+    trending: (data.trending || []).map(normalizeTrack).filter(Boolean),
+    chartTracks: (data.chartTracks || []).map(normalizeTrack).filter(Boolean),
+    bgPlayTrending: (data.bgPlayTrending || []).map(normalizeTrack).filter(Boolean),
+    quickPicks: (data.quickPicks || []).map(normalizeTrack).filter(Boolean),
+    trendingMeta: data.trendingMeta || null
+  };
+}
 
-  if (cached && !state.homeData) {
-    state.homeData = {
-      continueListening: (cached.continueListening || []).map(normalizeTrack).filter(Boolean),
-      recentlyPlayed: (cached.recentlyPlayed || []).map(normalizeTrack).filter(Boolean),
-      mostPlayed: (cached.mostPlayed || []).map(normalizeTrack).filter(Boolean),
-      recommended: (cached.recommended || []).map(normalizeTrack).filter(Boolean),
-      trending: (cached.trending || []).map(normalizeTrack).filter(Boolean),
-      trendingMeta: cached.trendingMeta || null
-    };
-    state.trending = state.homeData.trending;
+export async function loadHomeFeed(category = state.homeCategory || "all") {
+  state.homeCategory = category;
+  const cached = api.getCachedHome(category);
+  const prevSig = state.homeData ? `${state.homeData.category}|${trackIdsSignature(state.homeData.trending)}|${trackIdsSignature(state.homeData.chartTracks)}|${trackIdsSignature(state.homeData.continueListening)}` : "";
+
+  if (cached && (!state.homeData || state.homeData.category !== category)) {
+    state.homeData = normalizeHomeBundle(cached, category);
+    if (category === "all") state.trending = state.homeData.trending;
   }
 
-  state.homeLoading = !state.homeData;
-  // Always paint cached Home view immediately when switching back to Home, then skip redundant re-render if unchanged
+  state.homeLoading = !state.homeData || state.homeData.category !== category;
+  state.homeCategoryLoading = Boolean(category !== "all" && (!cached || !cached.trending.length));
   if (state.view === "home") renderCurrentView();
 
   try {
-    const data = await api.home();
-    const nextHome = {
-      continueListening: (data.continueListening || []).map(normalizeTrack).filter(Boolean),
-      recentlyPlayed: (data.recentlyPlayed || []).map(normalizeTrack).filter(Boolean),
-      mostPlayed: (data.mostPlayed || []).map(normalizeTrack).filter(Boolean),
-      recommended: (data.recommended || []).map(normalizeTrack).filter(Boolean),
-      trending: (data.trending || []).map(normalizeTrack).filter(Boolean),
-      trendingMeta: data.trendingMeta || null
-    };
-    const nextSig = `${trackIdsSignature(nextHome.trending)}|${trackIdsSignature(nextHome.continueListening)}|${trackIdsSignature(nextHome.recentlyPlayed)}`;
+    const data = await api.home(category);
+    if (state.homeCategory !== category) return;
+    const nextHome = normalizeHomeBundle(data, category);
+    const nextSig = `${nextHome.category}|${trackIdsSignature(nextHome.trending)}|${trackIdsSignature(nextHome.chartTracks)}|${trackIdsSignature(nextHome.continueListening)}`;
     state.homeData = nextHome;
-    state.trending = nextHome.trending;
-    if (state.view === "home" && (state.homeLoading || nextSig !== prevSig)) {
-      state.homeLoading = false;
-      renderCurrentView();
-      return;
-    }
-  } catch (err) {
-    if (!state.homeData) {
-      state.homeData = {
-        continueListening: [], recentlyPlayed: [], mostPlayed: [], recommended: [], trending: [],
-        error: err.message
-      };
-    }
-  } finally {
-    const wasLoading = state.homeLoading;
+    if (category === "all") state.trending = nextHome.trending;
     state.homeLoading = false;
-    if (wasLoading && state.view === "home") renderCurrentView();
+    state.homeCategoryLoading = false;
+    if (state.view === "home" && nextSig !== prevSig) {
+      renderCurrentView();
+    }
+    const seedRecent = nextHome.recentlyPlayed.find((t) => t && t.source !== "local") || nextHome.continueListening.find((t) => t && t.source !== "local");
+    if (seedRecent) loadBecauseYouListened(seedRecent);
+  } catch (err) {
+    if (state.homeCategory !== category) return;
+    if (!state.homeData) {
+      state.homeData = normalizeHomeBundle({ error: err.message }, category);
+    }
+    state.homeLoading = false;
+    state.homeCategoryLoading = false;
+    if (state.view === "home") renderCurrentView();
   }
 }
 
@@ -188,6 +262,60 @@ function renderHomeView() {
   hero.append(heroCopy);
   wrap.append(hero);
 
+  // Sticky YouTube Music-style Mood & Category Chip Bar
+  const chipBar = el("div", "home-mood-bar");
+  const chipRow = el("div", "chip-row mood-chip-row");
+  chipRow.setAttribute("role", "group");
+  chipRow.setAttribute("aria-label", "Mood and category filters");
+  for (const [id, label] of HOME_MOOD_CHIPS) {
+    const selected = state.homeCategory === id;
+    const chip = el("button", `filter-chip${selected ? " is-selected" : ""}`, label);
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(selected));
+    chip.addEventListener("click", () => {
+      if (state.homeCategory === id) return;
+      loadHomeFeed(id);
+    });
+    chipRow.append(chip);
+  }
+  chipBar.append(chipRow);
+  wrap.append(chipBar);
+
+  const data = state.homeData || normalizeHomeBundle({}, state.homeCategory);
+
+  // Filtered mood chip view (smooth skeleton placeholders while loading)
+  if (state.homeCategory !== "all") {
+    const activeChip = HOME_MOOD_CHIPS.find(([id]) => id === state.homeCategory);
+    const titleLabel = activeChip ? activeChip[1] : "Trending";
+    if (state.homeCategoryLoading && !data.trending.length) {
+      wrap.append(buildSection(titleLabel, createSkeletonShelf(8)));
+    } else if (data.trending.length) {
+      const grid = el("div", "media-grid");
+      data.trending.forEach((track, idx) => {
+        const card = createTrackCard(track, data.trending, {
+          autoQueueRelated: true,
+          rank: state.homeCategory === "india" ? idx + 1 : 0
+        });
+        if (card) grid.append(card);
+      });
+      wrap.append(buildSection(titleLabel, grid, {
+        subtitle: state.homeCategory === "bgplay"
+          ? "Background & lock-screen ready Audius tracks."
+          : state.homeCategory === "india"
+            ? "Real YouTube India Music Trending chart."
+            : "Curated Tamil hits & full-length tracks."
+      }));
+    } else {
+      wrap.append(buildEmptyState(
+        `No tracks found for ${titleLabel}`,
+        "Tap All or another mood chip above.",
+        ICONS.explore
+      ));
+    }
+    mainEl.replaceChildren(wrap);
+    return;
+  }
+
   // Prominent Tamil Artists circular avatar shelf
   const seeAllArtists = el("button", "section-link-btn", "See all");
   seeAllArtists.type = "button";
@@ -198,17 +326,14 @@ function renderHomeView() {
     { subtitle: "Tap any composer or singer to play their hits.", action: seeAllArtists }
   ));
 
-  if (state.homeLoading && !state.homeData) {
+  if (state.homeLoading && !data.trending.length && !data.chartTracks.length) {
     wrap.append(
-      buildSection("Trending Tamil Hits", createSkeletonShelf(4))
+      buildSection("Quick Picks", createSkeletonShelf(4)),
+      buildSection("Trending Now (YouTube Charts)", createSkeletonShelf(4))
     );
     mainEl.replaceChildren(wrap);
     return;
   }
-
-  const data = state.homeData || {
-    continueListening: [], recentlyPlayed: [], mostPlayed: [], recommended: [], trending: []
-  };
 
   let renderedAny = false;
 
@@ -218,6 +343,57 @@ function renderHomeView() {
       "Continue Listening",
       buildCardShelf(data.continueListening, { showProgress: true, resume: true, autoQueueRelated: true }),
       { subtitle: "Pick up right where you paused." }
+    ));
+  }
+
+  // Quick Picks 2-row horizontal swipeable grid (YouTube Music style)
+  const quickList = data.quickPicks.length ? data.quickPicks : data.trending.slice(0, 10);
+  if (quickList.length) {
+    renderedAny = true;
+    wrap.append(buildSection(
+      "Quick Picks",
+      buildQuickPicksGrid(quickList),
+      { subtitle: "Tap to play or hit Radio for endless similar songs." }
+    ));
+  }
+
+  // Trending Now (YouTube Charts) ranked shelf with #1, #2, #3 badges, duration pills & view counts
+  const chartList = data.chartTracks.length ? data.chartTracks : data.trending;
+  if (chartList.length) {
+    renderedAny = true;
+    const seeAllChart = el("button", "section-link-btn", "See All");
+    seeAllChart.type = "button";
+    seeAllChart.addEventListener("click", () => {
+      state.trendingCategory = data.chartTracks.length ? "india" : "tamil";
+      activateView("explore");
+    });
+    wrap.append(buildSection(
+      data.chartTracks.length ? "Trending Now (YouTube Charts)" : "Trending Tamil Hits",
+      buildCardShelf(chartList, { autoQueueRelated: true, ranked: true }),
+      { subtitle: data.chartTracks.length ? "Top music videos in India • Duration & views." : "Curated Tamil hits & full-length tracks.", action: seeAllChart }
+    ));
+  }
+
+  // Personalized "Because you listened to [Recent Song/Artist]" shelf (or fallback Tamil Hits)
+  if (state.becauseYouListened && state.becauseYouListened.tracks.length) {
+    renderedAny = true;
+    wrap.append(buildSection(
+      `Because you listened to ${state.becauseYouListened.label}`,
+      buildCardShelf(state.becauseYouListened.tracks, { autoQueueRelated: true }),
+      { subtitle: "Personalized picks based on your listening history." }
+    ));
+  }
+
+  // Dedicated BG Play Trending (Audius) shelf for lock-screen / native Android users
+  if (data.bgPlayTrending.length) {
+    renderedAny = true;
+    const seeBg = el("button", "section-link-btn", "All BG Play");
+    seeBg.type = "button";
+    seeBg.addEventListener("click", () => loadHomeFeed("bgplay"));
+    wrap.append(buildSection(
+      "BG Play Trending (Audius)",
+      buildCardShelf(data.bgPlayTrending, { autoQueueRelated: true }),
+      { subtitle: "Plays on lock screen & floating pop-up player.", action: seeBg }
     ));
   }
 
@@ -245,21 +421,6 @@ function renderHomeView() {
     ));
   }
 
-  if (data.trending.length) {
-    renderedAny = true;
-    const seeExplore = el("button", "section-link-btn", "Explore");
-    seeExplore.type = "button";
-    seeExplore.addEventListener("click", () => {
-      state.view = "explore";
-      emit("view");
-    });
-    wrap.append(buildSection(
-      "Trending Tamil Hits",
-      buildCardShelf(data.trending, { autoQueueRelated: true }),
-      { subtitle: "Curated Tamil hits & full-length tracks.", action: seeExplore }
-    ));
-  }
-
   if (!renderedAny) {
     wrap.append(buildYoutubeLinkBar());
     wrap.append(buildEmptyState(
@@ -273,21 +434,22 @@ function renderHomeView() {
   mainEl.replaceChildren(wrap);
 }
 
-// --- EXPLORE VIEW (SWR instant render + BG Play filter) ---
-export async function loadExplore() {
-  const cached = api.getCachedTrending();
+// --- EXPLORE VIEW (Real YouTube Charts + Mood Categories + SWR) ---
+export async function loadExplore(category = state.trendingCategory || "all") {
+  state.trendingCategory = category;
+  const cached = api.getCachedTrending(category);
   const prevSig = trackIdsSignature(state.trending);
-  if (cached && !state.trending.length) {
+  if (cached && (!state.trending.length || category !== "all")) {
     state.trending = (cached.tracks || []).map(normalizeTrack).filter(Boolean);
     state.trendingWarning = cached.warning || "";
   }
 
-  state.exploreLoading = !state.trending.length;
-  // Always paint cached Explore view immediately when switching back to Explore
+  state.exploreLoading = !state.trending.length || (category !== "all" && !cached);
   if (state.view === "explore") renderCurrentView();
 
   try {
-    const res = await api.trending();
+    const res = await api.trending(category);
+    if (state.trendingCategory !== category) return;
     const nextTracks = (res.tracks || []).map(normalizeTrack).filter(Boolean);
     const nextSig = trackIdsSignature(nextTracks);
     state.trending = nextTracks;
@@ -312,21 +474,31 @@ function renderExploreView() {
   const wrap = el("div", "view-container");
   wrap.append(
     el("p", "eyebrow", "DISCOVER"),
-    el("h1", "view-title", "Explore"),
+    el("h1", "view-title", "Explore Charts"),
     buildYoutubeLinkBar()
   );
 
-  // Filter chips including Background-Safe Only
+  // Category chips backed by /api/trending?category=...
   const chips = el("div", "chip-row");
   chips.setAttribute("role", "group");
-  chips.setAttribute("aria-label", "Filter explore tracks");
-  for (const [id, label] of [["all", "All"], ["bg_safe", "Background-Safe Only"], ["youtube", "YouTube Full"], ["full", "Full Tracks"]]) {
-    const chip = el("button", `filter-chip${state.exploreFilter === id ? " is-selected" : ""}`, label);
+  chips.setAttribute("aria-label", "Trending chart categories");
+  for (const [id, label] of [
+    ["all", "All"],
+    ["india", "India Chart"],
+    ["tamil", "Tamil Hits"],
+    ["new", "New Releases"],
+    ["melody", "Melody"],
+    ["love", "Love"],
+    ["mass", "Mass"],
+    ["bgm", "BGM"],
+    ["bgplay", "BG Play"]
+  ]) {
+    const chip = el("button", `filter-chip${state.trendingCategory === id ? " is-selected" : ""}`, label);
     chip.type = "button";
-    chip.setAttribute("aria-pressed", String(state.exploreFilter === id));
+    chip.setAttribute("aria-pressed", String(state.trendingCategory === id));
     chip.addEventListener("click", () => {
-      state.exploreFilter = id;
-      renderExploreView();
+      if (state.trendingCategory === id) return;
+      loadExplore(id);
     });
     chips.append(chip);
   }
@@ -336,26 +508,22 @@ function renderExploreView() {
     wrap.append(el("div", "notice-banner", state.trendingWarning));
   }
 
-  const filtered = state.trending.filter((track) => {
-    if (state.exploreFilter === "bg_safe") return isBackgroundSafeTrack(track);
-    if (state.exploreFilter === "youtube") return track.source === "youtube";
-    if (state.exploreFilter === "full") return track.kind === "full";
-    return true;
-  });
-
   if (state.exploreLoading && !state.trending.length) {
-    wrap.append(buildSection("Trending Full Tracks", createSkeletonShelf(8)));
-  } else if (filtered.length) {
+    wrap.append(buildSection("Trending Tracks", createSkeletonShelf(8)));
+  } else if (state.trending.length) {
     const grid = el("div", "media-grid");
-    for (const track of filtered) {
-      const card = createTrackCard(track, filtered, { autoQueueRelated: true });
+    state.trending.forEach((track, idx) => {
+      const card = createTrackCard(track, state.trending, {
+        autoQueueRelated: true,
+        rank: ["all", "india", "tamil"].includes(state.trendingCategory) ? idx + 1 : 0
+      });
       if (card) grid.append(card);
-    }
-    wrap.append(buildSection("Trending Tamil Hits", grid, { subtitle: "Top Tamil & full-length songs updated automatically." }));
+    });
+    wrap.append(buildSection("Trending Now", grid, { subtitle: "Official charts, Tamil hits & BG-safe tracks." }));
   } else {
     wrap.append(buildEmptyState(
-      state.exploreFilter !== "all" ? "No tracks match this filter" : "No trending tracks right now",
-      state.exploreFilter !== "all" ? "Try switching back to All." : "Try searching for any song or pasting a YouTube link above.",
+      "No trending tracks right now",
+      "Try another chart category or paste a YouTube link above.",
       ICONS.explore
     ));
   }
@@ -446,10 +614,13 @@ function renderArtistsDirectoryView() {
 // --- DEDICATED ARTIST PROFILE VIEW ---
 let artistAbort = null;
 
-export async function openArtistProfile(rawName) {
+export async function openArtistProfile(rawName, { fromBack = false } = {}) {
   const name = String(rawName || "").trim();
   if (!name) return;
   if (artistAbort) artistAbort.abort();
+  if (!fromBack && (state.view !== "artist" || state.activeArtistName !== name)) {
+    pushNavState();
+  }
 
   state.activeArtistName = name;
   state.artistFilter = "all";
@@ -558,9 +729,9 @@ function renderArtistProfileView() {
   chips.setAttribute("aria-label", "Filter artist songs");
   for (const [id, label] of [
     ["all", "All"],
-    ["bg_safe", "BG Play / Full"],
-    ["youtube", "YouTube Full"],
-    ["preview", "30s Previews"]
+    ["bg_safe", "BG Full"],
+    ["youtube", "YouTube"],
+    ["preview", "30s Preview"]
   ]) {
     const chip = el("button", `filter-chip${state.artistFilter === id ? " is-selected" : ""}`, label);
     chip.type = "button";
@@ -633,10 +804,10 @@ function renderSearchView() {
   chips.setAttribute("aria-label", "Filter search results by source");
   const filterDefs = [
     ["all", "All"],
-    ["bg_safe", "Background-Safe Only"],
-    ["youtube", "YouTube Full"],
+    ["bg_safe", "BG Full"],
+    ["youtube", "YouTube"],
     ["full", "Full Tracks"],
-    ["preview", "30s Previews"]
+    ["preview", "30s Preview"]
   ];
   for (const [id, label] of filterDefs) {
     const chip = el("button", `filter-chip${state.searchSource === id ? " is-selected" : ""}`, label);
@@ -719,6 +890,21 @@ function renderSearchView() {
     if (card) grid.append(card);
   }
   wrap.append(grid);
+
+  // Automatic Related & Suggested Songs section below primary search results
+  if (state.searchRelatedLoading && !state.searchRelatedTracks.length) {
+    wrap.append(buildSection("Related & Suggested Songs", createSkeletonShelf(4)));
+  } else if (state.searchRelatedTracks.length) {
+    const subtitle = state.searchRelatedFor
+      ? `Similar to “${state.searchRelatedFor.title}”`
+      : "Discover more songs like your top result.";
+    wrap.append(buildSection(
+      "Related & Suggested Songs",
+      buildCardShelf(state.searchRelatedTracks, { autoQueueRelated: true }),
+      { subtitle }
+    ));
+  }
+
   mainEl.replaceChildren(wrap);
 }
 
@@ -895,9 +1081,7 @@ function renderLibrarySubNav() {
     btn.type = "button";
     btn.setAttribute("aria-pressed", String(state.libraryTab === id));
     btn.addEventListener("click", () => {
-      state.libraryTab = id;
-      emit("library-tab");
-      renderLibraryView();
+      activateView("library", { libraryTab: id });
     });
     nav.append(btn);
   }
@@ -1132,35 +1316,65 @@ function renderArtistsTab(container) {
 }
 
 function renderMyMusicTab(container) {
+  const nativeMode = isNativeAudioAvailable();
   const head = el("div", "local-top-bar");
-  head.append(el("p", "local-desc", "Audio files you add stay stored offline in IndexedDB on this device."));
-  const picker = el("label", "button button-primary file-picker-label", "Add audio files");
-  const fileInput = document.createElement("input");
-  fileInput.type = "file";
-  fileInput.accept = "audio/*";
-  fileInput.multiple = true;
-  fileInput.className = "sr-only";
-  fileInput.addEventListener("change", async () => {
-    const files = Array.from(fileInput.files || []);
-    fileInput.value = "";
-    if (!files.length || !window.PulseLocalLibrary) return;
-    let added = 0;
-    const errors = [];
-    for (const file of files) {
+  head.append(el(
+    "p",
+    "local-desc",
+    nativeMode
+      ? "Import full-length MP3 / audio files from phone storage for reliable BG Full background playback, lock-screen controls, and the Floating Mini Player."
+      : "Audio files you add stay stored offline in IndexedDB on this device."
+  ));
+
+  if (nativeMode) {
+    const importBtn = el("button", "button button-primary", "Import MP3 / Audio");
+    importBtn.type = "button";
+    importBtn.addEventListener("click", async () => {
       try {
-        await window.PulseLocalLibrary.addFile(file);
-        added += 1;
+        const res = await nativeImportLocalAudio();
+        if (!res || res.canceled || !Array.isArray(res.tracks) || !res.tracks.length) return;
+        const saved = window.PulseLocalLibrary.addNativeTracks(res.tracks);
+        await refreshLocalLibrary();
+        if (saved.added.length) {
+          showToast(`Imported ${saved.added.length} BG Full ${saved.added.length === 1 ? "song" : "songs"}`, "success");
+        } else {
+          showToast("Selected audio files are already in My Music.", "info");
+        }
+        renderLibraryView();
       } catch (err) {
-        errors.push(err.message || "Could not add file.");
+        showToast((err && err.message) || "Could not import audio files.", "error");
       }
-    }
-    await refreshLocalLibrary();
-    if (added) showToast(`Added ${added} offline audio ${added === 1 ? "file" : "files"}`, "success");
-    if (errors.length) showToast(errors[0], "error");
-    renderLibraryView();
-  });
-  picker.append(fileInput);
-  head.append(picker);
+    });
+    head.append(importBtn);
+  } else {
+    const picker = el("label", "button button-primary file-picker-label", "Add audio files");
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "audio/*";
+    fileInput.multiple = true;
+    fileInput.className = "sr-only";
+    fileInput.addEventListener("change", async () => {
+      const files = Array.from(fileInput.files || []);
+      fileInput.value = "";
+      if (!files.length || !window.PulseLocalLibrary) return;
+      let added = 0;
+      const errors = [];
+      for (const file of files) {
+        try {
+          await window.PulseLocalLibrary.addFile(file);
+          added += 1;
+        } catch (err) {
+          errors.push(err.message || "Could not add file.");
+        }
+      }
+      await refreshLocalLibrary();
+      if (added) showToast(`Added ${added} offline audio ${added === 1 ? "file" : "files"}`, "success");
+      if (errors.length) showToast(errors[0], "error");
+      renderLibraryView();
+    });
+    picker.append(fileInput);
+    head.append(picker);
+  }
   container.append(head);
 
   if (state.localLibraryWarning) {
@@ -1168,7 +1382,13 @@ function renderMyMusicTab(container) {
   }
 
   if (!state.localTracks.length) {
-    container.append(buildEmptyState("No offline audio yet", "Upload MP3, M4A, WAV, or FLAC files to listen completely offline.", ICONS.music));
+    container.append(buildEmptyState(
+      "No local audio yet",
+      nativeMode
+        ? "Tap Import MP3 / Audio to pick full-length songs from your phone storage."
+        : "Upload MP3, M4A, WAV, or FLAC files to listen completely offline.",
+      ICONS.music
+    ));
     return;
   }
 
@@ -1176,7 +1396,11 @@ function renderMyMusicTab(container) {
   for (const track of state.localTracks) {
     const card = el("article", "local-card");
     const top = el("div", "local-card-top");
-    const badge = el("span", `track-badge ${track.persisted ? "badge-full" : "badge-preview"}`, track.persisted ? "Saved offline" : "Session only");
+    const isNativePersisted = Boolean(track.isNativeUri);
+    const badgeLabel = track.persisted
+      ? (isNativePersisted ? "BG Full • Phone" : "BG Full")
+      : "Session only";
+    const badge = el("span", `track-badge ${track.persisted ? "badge-full badge-bg-play" : "badge-preview"}`, badgeLabel);
     top.append(badge);
 
     const titleInput = document.createElement("input");
@@ -1220,16 +1444,21 @@ function renderMyMusicTab(container) {
     delBtn.addEventListener("click", async () => {
       const ok = await openConfirmModal({
         title: `Delete “${track.title}”?`,
-        message: "This removes the audio file from this browser’s offline IndexedDB storage.",
+        message: track.isNativeUri
+          ? "This removes the song from My Music (your original phone file stays safe)."
+          : "This removes the audio file from this browser’s offline IndexedDB storage.",
         confirmLabel: "Delete File",
         danger: true
       });
       if (!ok) return;
       clearCurrentIfLocalDeleted(track.localId);
       try {
-        await window.PulseLocalLibrary.deleteTrack(track.localId);
+        const res = await window.PulseLocalLibrary.deleteTrack(track.localId);
+        if (res && res.deletedNativeUri) {
+          await nativeReleaseLocalAudioPermission(res.deletedNativeUri);
+        }
         await refreshLocalLibrary();
-        showToast("Offline file deleted", "info");
+        showToast(track.isNativeUri ? "Removed from My Music" : "Offline file deleted", "info");
         renderLibraryView();
       } catch (err) {
         showToast(err.message || "Could not delete file.", "error");
@@ -1267,7 +1496,11 @@ function renderLibraryView() {
   mainEl.replaceChildren(wrap);
 }
 
-export async function activateView(view, { libraryTab = null } = {}) {
+export async function activateView(view, { libraryTab = null, fromBack = false } = {}) {
+  const nextTab = libraryTab || state.libraryTab;
+  if (!fromBack && (state.view !== view || (view === "library" && state.libraryTab !== nextTab))) {
+    pushNavState();
+  }
   state.view = view;
   if (libraryTab) state.libraryTab = libraryTab;
   emit("view");
@@ -1284,6 +1517,27 @@ export async function activateView(view, { libraryTab = null } = {}) {
   } else {
     renderCurrentView();
   }
+}
+
+export function navigateBackView() {
+  if (state.view === "home") return false;
+  while (navStack.length) {
+    const prev = navStack.pop();
+    if (!prev) continue;
+    if (prev.view === state.view && prev.libraryTab === state.libraryTab && prev.activeArtistName === state.activeArtistName) {
+      continue;
+    }
+    if (prev.view === "artist" && prev.activeArtistName) {
+      openArtistProfile(prev.activeArtistName, { fromBack: true });
+    } else {
+      activateView(prev.view || "home", { libraryTab: prev.libraryTab || null, fromBack: true });
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return true;
+  }
+  activateView("home", { fromBack: true });
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  return true;
 }
 
 export function renderCurrentView() {

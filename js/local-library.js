@@ -3,9 +3,69 @@
   const DATABASE_VERSION = 1;
   const TRACK_STORE = "tracks";
   const AUDIO_STORE = "audio";
+  const NATIVE_TRACKS_KEY = "amw-native-local-tracks-v1";
   const sessionTracks = new Map();
   const objectUrls = new Map();
   let databasePromise;
+
+  function readNativeTracks() {
+    try {
+      const raw = window.localStorage.getItem(NATIVE_TRACKS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((t) =>
+        t &&
+        typeof t.localId === "string" &&
+        typeof t.streamUrl === "string" &&
+        t.streamUrl.startsWith("content://")
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function writeNativeTracks(tracks) {
+    try {
+      window.localStorage.setItem(NATIVE_TRACKS_KEY, JSON.stringify(tracks));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function addNativeTracks(rawTracks) {
+    const incoming = Array.isArray(rawTracks) ? rawTracks : [];
+    const existing = readNativeTracks();
+    const seenUris = new Set(existing.map((t) => t.streamUrl));
+    const added = [];
+    for (const item of incoming) {
+      if (!item || typeof item.streamUrl !== "string" || !item.streamUrl.startsWith("content://")) continue;
+      if (seenUris.has(item.streamUrl)) continue;
+      seenUris.add(item.streamUrl);
+      const localId = typeof item.localId === "string" && item.localId ? item.localId : `native-${makeId()}`;
+      const track = {
+        id: `local-${localId}`,
+        localId,
+        source: "local",
+        title: typeof item.title === "string" && item.title.trim() ? item.title.trim() : cleanFilename(item.fileName),
+        artist: typeof item.artist === "string" ? item.artist.trim() : "",
+        album: typeof item.album === "string" ? item.album.trim() : "",
+        artwork: "",
+        duration: Number.isFinite(Number(item.duration)) && Number(item.duration) > 0 ? Number(item.duration) : 0,
+        streamUrl: item.streamUrl.trim(),
+        fileName: typeof item.fileName === "string" ? item.fileName : "",
+        kind: "full",
+        persisted: true,
+        isNativeUri: true,
+        createdAt: Number(item.createdAt) || Date.now()
+      };
+      existing.unshift(track);
+      added.push(track);
+    }
+    const saved = writeNativeTracks(existing);
+    return { added, tracks: existing, persisted: saved };
+  }
 
   function makeId() {
     if (window.crypto && typeof window.crypto.randomUUID === "function") {
@@ -159,7 +219,8 @@
       warning = "Persistent local storage is unavailable. New audio will be kept only until this tab closes.";
       console.warn("Could not load the IndexedDB music library:", error);
     }
-    const tracks = [...persistentTracks, ...Array.from(sessionTracks.values(), (entry) => entry.track)]
+    const nativeTracks = readNativeTracks();
+    const tracks = [...nativeTracks, ...persistentTracks, ...Array.from(sessionTracks.values(), (entry) => entry.track)]
       .filter((entry) => entry && typeof entry.localId === "string" && typeof entry.title === "string")
       .sort((first, second) => (Number(second.createdAt) || 0) - (Number(first.createdAt) || 0));
     return { tracks, storageAvailable, warning };
@@ -216,6 +277,14 @@
       return sessionEntry.track;
     }
 
+    const nativeTracks = readNativeTracks();
+    const nativeIdx = nativeTracks.findIndex((t) => t.localId === localId);
+    if (nativeIdx >= 0) {
+      nativeTracks[nativeIdx] = { ...nativeTracks[nativeIdx], title, artist };
+      writeNativeTracks(nativeTracks);
+      return nativeTracks[nativeIdx];
+    }
+
     const database = await openDatabase();
     const transaction = database.transaction(TRACK_STORE, "readwrite");
     const done = transactionDone(transaction);
@@ -234,6 +303,12 @@
 
   async function deleteTrack(localId) {
     releaseAudioUrl(localId);
+    const nativeTracks = readNativeTracks();
+    const nativeMatch = nativeTracks.find((t) => t.localId === localId);
+    if (nativeMatch) {
+      writeNativeTracks(nativeTracks.filter((t) => t.localId !== localId));
+      return { deletedNativeUri: nativeMatch.streamUrl };
+    }
     const wasSessionOnly = sessionTracks.delete(localId);
     try {
       const database = await openDatabase();
@@ -245,6 +320,7 @@
     } catch (error) {
       if (!wasSessionOnly) throw error;
     }
+    return { deletedNativeUri: "" };
   }
 
   function dispose() {
@@ -253,6 +329,7 @@
 
   window.PulseLocalLibrary = Object.freeze({
     addFile,
+    addNativeTracks,
     listTracks,
     getAudioUrl,
     releaseAudioUrl,

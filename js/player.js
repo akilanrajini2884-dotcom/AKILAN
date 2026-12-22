@@ -4,7 +4,7 @@ import { normalizeTrack, parseLrc, safeHttpsUrl, showToast } from "./utils.js";
 import {
   canRouteTrackNatively, nativeLoadQueue, nativePlay, nativePause,
   nativeNext, nativePrevious, nativeSeekTo, onNativePlaybackStateChanged,
-  onNativeTrackChanged
+  onNativeTrackChanged, onNativePlaybackError
 } from "./nativeAudioBridge.js";
 
 const audio = new Audio();
@@ -451,16 +451,20 @@ function releaseLocalIfUnused(nextLocalId) {
   }
 }
 
-async function populateRelatedQueue(track, fallbackList = [], { appendOnly = false } = {}) {
+async function populateRelatedQueue(track, fallbackList = [], { appendOnly = false, limit = 16 } = {}) {
   if (!track || track.source === "local") return [];
   const version = appendOnly ? relatedFetchVersion : ++relatedFetchVersion;
   const fallbackCandidates = (Array.isArray(fallbackList) ? fallbackList : [])
     .map(normalizeTrack)
     .filter((t) => t && t.id !== track.id && state.reactions.get(t.id) !== "dislike");
 
+  const excludeIds = appendOnly
+    ? state.queue.map((q) => q.id)
+    : [track.id];
+
   let relatedTracks = [];
   try {
-    const res = await api.related(track, 12);
+    const res = await api.related(track, limit, { excludeIds });
     relatedTracks = (res && Array.isArray(res.related) ? res.related : [])
       .map(normalizeTrack)
       .filter((t) => t && t.id !== track.id && state.reactions.get(t.id) !== "dislike");
@@ -469,6 +473,14 @@ async function populateRelatedQueue(track, fallbackList = [], { appendOnly = fal
   }
 
   if (version !== relatedFetchVersion || !state.currentTrack) return [];
+
+  // Keep Related tab synced automatically whenever fresh suggestions arrive
+  if (!appendOnly && relatedTracks.length) {
+    state.relatedTracks = relatedTracks;
+    state.relatedForTrackId = track.id;
+    state.relatedLoading = false;
+    emit("related");
+  }
 
   // Fallback to remaining current search/context list if /api/related returned empty or failed
   const merged = relatedTracks.length ? relatedTracks : fallbackCandidates;
@@ -494,14 +506,57 @@ async function populateRelatedQueue(track, fallbackList = [], { appendOnly = fal
   return additions;
 }
 
+export async function loadRelatedForCurrentTrack(force = false) {
+  const track = state.currentTrack;
+  if (!track || track.source === "local") {
+    state.relatedTracks = [];
+    state.relatedForTrackId = "";
+    state.relatedLoading = false;
+    emit("related");
+    return [];
+  }
+  if (!force && state.relatedForTrackId === track.id && state.relatedTracks.length) {
+    return state.relatedTracks;
+  }
+  state.relatedLoading = true;
+  state.relatedForTrackId = track.id;
+  emit("related");
+  try {
+    const res = await api.related(track, 18, { excludeIds: [track.id] });
+    if (!state.currentTrack || state.currentTrack.id !== track.id) return [];
+    state.relatedTracks = (res && Array.isArray(res.related) ? res.related : [])
+      .map(normalizeTrack)
+      .filter((t) => t && t.id !== track.id && state.reactions.get(t.id) !== "dislike");
+    return state.relatedTracks;
+  } catch {
+    if (state.currentTrack && state.currentTrack.id === track.id) state.relatedTracks = [];
+    return [];
+  } finally {
+    if (state.currentTrack && state.currentTrack.id === track.id) {
+      state.relatedLoading = false;
+      emit("related");
+    }
+  }
+}
+
+export async function startSongRadio(rawTrack) {
+  const track = normalizeTrack(rawTrack);
+  if (!track) return;
+  showToast(`Starting ${track.title} Radio…`, "info", 2200);
+  state.settings.autoplay_enabled = true;
+  await playTrack(track, [track], { autoQueueRelated: true, openModal: true });
+  await populateRelatedQueue(track, [], { appendOnly: false, limit: 18 });
+}
+
 async function maybeReplenishQueue() {
   if (isAppendingRelated || !state.settings.autoplay_enabled || !state.currentTrack) return;
   if (state.currentTrack.source === "local") return;
   const remaining = state.queue.length - 1 - state.queueIndex;
-  if (remaining > 2) return;
+  // Auto-append fresh related songs whenever fewer than 2 songs remain in queue
+  if (remaining >= 2) return;
   isAppendingRelated = true;
   try {
-    await populateRelatedQueue(state.currentTrack, [], { appendOnly: true });
+    await populateRelatedQueue(state.currentTrack, [], { appendOnly: true, limit: 15 });
   } finally {
     isAppendingRelated = false;
   }
@@ -566,11 +621,14 @@ export async function playTrack(rawTrack, queueList = null, { resumeAt = 0, open
     maybeSyncProgress(true, false);
   }
 
-  // Immediately populate Up Next queue with related Tamil songs when chosen from Search/Home/Explore/History
+  // Immediately populate Up Next queue & Related tab with related Tamil songs
   if (autoQueueRelated && state.settings.autoplay_enabled && track.source !== "local" &&
       !(track.source === "youtube" && track.title === "YouTube Track")) {
-    populateRelatedQueue(track, contextList, { appendOnly: false });
+    populateRelatedQueue(track, contextList, { appendOnly: false, limit: 16 });
   } else {
+    if (track.source !== "local" && !(track.source === "youtube" && track.title === "YouTube Track")) {
+      loadRelatedForCurrentTrack(false);
+    }
     maybeReplenishQueue();
   }
 
@@ -620,7 +678,13 @@ export async function playTrack(rawTrack, queueList = null, { resumeAt = 0, open
       return;
     } catch (err) {
       activeUsingNative = false;
-      console.warn("Native Media3 playback failed, falling back to HTML5 audio:", err && err.message);
+      console.error("Native Media3 playback failed:", err && err.message);
+      if (version === playbackVersion) {
+        state.isPlaying = false;
+        state.playbackStatus = (err && err.message) || "Couldn’t start native playback. Try another track.";
+        emit("playback");
+      }
+      return;
     }
   } else if (activeUsingNative) {
     activeUsingNative = false;
@@ -906,6 +970,7 @@ export function setSleepTimer(minutes) {
       state.sleepMinutes = 0;
       audio.pause();
       pauseYoutube();
+      if (activeUsingNative) nativePause().catch(() => {});
       state.isPlaying = false;
       showToast("Sleep timer ended — playback paused.", "info");
       emit("sleep");
@@ -1147,6 +1212,10 @@ export function clearCurrentIfLocalDeleted(localId) {
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
+    if (activeUsingNative) {
+      activeUsingNative = false;
+      nativePause().catch(() => {});
+    }
     releaseLocalIfUnused("");
     state.currentTrack = null;
     state.isPlaying = false;
@@ -1301,6 +1370,14 @@ onNativeTrackChanged((payload) => {
     emit("track");
     emit("queue");
   }
+});
+
+onNativePlaybackError((payload) => {
+  if (!activeUsingNative) return;
+  state.isPlaying = false;
+  state.playbackStatus = (payload && payload.message) || "Could not play this audio track.";
+  emit("playback");
+  showToast(state.playbackStatus, "error", 3600);
 });
 
 document.addEventListener("visibilitychange", () => {

@@ -10,7 +10,7 @@ import {
 } from "./player.js";
 import { initSearchUI, closeSearchDropdown, runSearchQuery } from "./ui/search.js";
 import { initPlaylistPickerModal, closeContextMenu, closePlaylistPickerModal } from "./ui/cards.js";
-import { setMainContainer, activateView, renderCurrentView, openArtistProfile } from "./ui/views.js";
+import { setMainContainer, activateView, navigateBackView, renderCurrentView, openArtistProfile } from "./ui/views.js";
 import {
   initNowPlayingAndSettings, handleNowPlayingTopic, closeNowPlaying, closeSettingsModal, closeOptionSheet, closeYtPipSheet
 } from "./ui/nowPlaying.js";
@@ -70,19 +70,46 @@ function wireNavigation() {
   });
 }
 
+function closeTopmostOverlay() {
+  if (window.PulseLyricCard && window.PulseLyricCard.isOpen()) {
+    window.PulseLyricCard.close();
+    return true;
+  }
+  if (closeConfirmModal()) return true;
+  if (closeYtPipSheet()) return true;
+  if (closeOptionSheet()) return true;
+  if (closePlaylistPickerModal()) return true;
+  if (closeContextMenu()) return true;
+  if (closeSettingsModal()) return true;
+  if (closeSearchDropdown()) return true;
+  if (closeNowPlaying()) return true;
+  return false;
+}
+
+function wireAndroidBackButton() {
+  try {
+    const appPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!appPlugin || typeof appPlugin.addListener !== "function") return;
+    appPlugin.addListener("backButton", () => {
+      // 1) Close topmost modal/overlay/sheet/dropdown, or 2) collapse Now Playing to Mini Player
+      if (closeTopmostOverlay()) return;
+      // 3) On non-Home view, return to previous view (or Home tab)
+      if (navigateBackView()) return;
+      // 4) Already on Home: minimize app smoothly without stopping background playback
+      if (typeof appPlugin.minimizeApp === "function") {
+        try { appPlugin.minimizeApp(); } catch { /* ignore */ }
+      }
+    });
+  } catch {
+    // Non-native web browser
+  }
+}
+
 function wireKeyboardShortcuts() {
   document.addEventListener("keydown", (ev) => {
     // Escape closes topmost overlay in strict priority order
     if (ev.key === "Escape") {
-      if (window.PulseLyricCard && window.PulseLyricCard.isOpen()) return;
-      if (closeConfirmModal()) return;
-      if (closeYtPipSheet()) return;
-      if (closeOptionSheet()) return;
-      if (closePlaylistPickerModal()) return;
-      if (closeContextMenu()) return;
-      if (closeSettingsModal()) return;
-      if (closeSearchDropdown()) return;
-      if (closeNowPlaying()) return;
+      closeTopmostOverlay();
       return;
     }
 
@@ -231,6 +258,7 @@ async function boot() {
   initSearchUI({ searchCallback: (q) => runSearchQuery(q) });
   initNowPlayingAndSettings();
   wireNavigation();
+  wireAndroidBackButton();
   wireKeyboardShortcuts();
   wireSubscribers();
   wirePwaInstallPrompt();

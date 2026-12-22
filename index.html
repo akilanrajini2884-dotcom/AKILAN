@@ -206,6 +206,7 @@
           <div class="np-tabs" role="tablist" aria-label="Now Playing views">
             <button class="np-tab is-active" type="button" role="tab" data-np-tab="player" aria-selected="true">Player</button>
             <button class="np-tab" type="button" role="tab" data-np-tab="queue" aria-selected="false">Up Next</button>
+            <button class="np-tab" type="button" role="tab" data-np-tab="related" aria-selected="false">Related</button>
             <button class="np-tab" type="button" role="tab" data-np-tab="lyrics" aria-selected="false">Lyrics</button>
           </div>
 
@@ -229,8 +230,9 @@
               <div class="np-track-info">
                 <h2 id="np-title">Nothing playing yet</h2>
                 <p><button class="np-artist-btn" id="np-artist" type="button" disabled>Pick a track to start listening</button></p>
+                <span class="track-badge np-source-badge" id="np-source-badge" hidden></span>
                 <p class="playback-status" id="np-status" role="status" aria-live="polite"></p>
-                <p class="np-yt-fg-note" id="np-yt-fg-note" hidden>Switch to Audius / My Music for lock-screen playback — YouTube plays in foreground.</p>
+                <p class="np-yt-fg-note" id="np-yt-fg-note" hidden>YouTube plays while app is open or in Android Pop-up View — switch to BG Full for lock-screen playback.</p>
               </div>
 
               <div class="np-media-stage" id="np-media-stage">
@@ -314,6 +316,7 @@
                     <span>Save</span>
                   </button>
                   <button class="pill-action" id="np-follow-btn" type="button" disabled>Follow</button>
+                  <button class="pill-action" id="np-radio-btn" type="button" disabled title="Start Song Radio">Radio</button>
                   <button class="pill-action" id="np-dislike-btn" type="button" aria-pressed="false" aria-label="Dislike" disabled>
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1zM17 13l-4.2 6.8a1.6 1.6 0 0 1-2.9-.9l.6-4.9H5.2a2 2 0 0 1-1.9-2.5l1.4-5.5A2 2 0 0 1 6.6 4H17"></path></svg>
                   </button>
@@ -346,15 +349,27 @@
               <div class="queue-toolbar-right">
                 <label class="inline-switch">
                   <input id="np-autoplay-toggle" type="checkbox" checked>
-                  <span>Autoplay</span>
+                  <span>Autoplay similar songs</span>
                 </label>
+                <button class="card-secondary-button" id="np-queue-radio-btn" type="button" disabled>Radio</button>
                 <button class="card-secondary-button" id="np-clear-queue-btn" type="button">Clear</button>
               </div>
             </div>
             <div class="queue-list" id="np-queue-list"></div>
           </div>
 
-          <!-- Tab 3: Lyrics + Share Lyric Card -->
+          <!-- Tab 3: Related Songs -->
+          <div class="np-pane np-pane-white" id="np-pane-related" role="tabpanel" hidden>
+            <div class="queue-toolbar">
+              <span class="modal-kicker">RELATED SONGS</span>
+              <div class="queue-toolbar-right">
+                <button class="button button-primary share-lyric-btn" id="np-related-radio-btn" type="button" disabled>Start Song Radio</button>
+              </div>
+            </div>
+            <div class="queue-list" id="np-related-list" aria-live="polite"></div>
+          </div>
+
+          <!-- Tab 4: Lyrics + Share Lyric Card -->
           <div class="np-pane np-pane-white" id="np-pane-lyrics" role="tabpanel" hidden>
             <div class="lyrics-toolbar">
               <span class="modal-kicker">LYRICS</span>

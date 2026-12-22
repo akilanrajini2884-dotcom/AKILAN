@@ -18,9 +18,10 @@ export function canRouteTrackNatively(track) {
   if (!isNativeAudioAvailable() || !track) return false;
   // Official YouTube IFrame embeds always run foreground-only in WebView (no stream scraping).
   if (track.source === "youtube") return false;
-  // Local IndexedDB blob URLs cannot be read directly by ExoPlayer across processes; route remote HTTPS audio URLs natively.
-  if (track.source === "local") return false;
-  return typeof track.streamUrl === "string" && track.streamUrl.startsWith("https://");
+  if (typeof track.streamUrl !== "string") return false;
+  const trimmed = track.streamUrl.trim();
+  // Route ALL BG Full (Audius HTTPS + native My Music content://) and direct HTTPS tracks through Media3 ExoPlayer.
+  return trimmed.startsWith("https://") || trimmed.startsWith("content://");
 }
 
 function serializeNativeTrack(track) {
@@ -37,7 +38,8 @@ function serializeNativeTrack(track) {
 
 const listeners = {
   playbackStateChanged: new Set(),
-  trackChanged: new Set()
+  trackChanged: new Set(),
+  playbackError: new Set()
 };
 let listenersBound = false;
 
@@ -57,6 +59,11 @@ function ensureNativeListeners() {
         try { cb(payload || {}); } catch { /* ignore */ }
       }
     });
+    plugin.addListener("playbackError", (payload) => {
+      for (const cb of listeners.playbackError) {
+        try { cb(payload || {}); } catch { /* ignore */ }
+      }
+    });
   } catch {
     listenersBound = false;
   }
@@ -72,6 +79,12 @@ export function onNativeTrackChanged(cb) {
   ensureNativeListeners();
   listeners.trackChanged.add(cb);
   return () => listeners.trackChanged.delete(cb);
+}
+
+export function onNativePlaybackError(cb) {
+  ensureNativeListeners();
+  listeners.playbackError.add(cb);
+  return () => listeners.playbackError.delete(cb);
 }
 
 export async function nativeLoadQueue(tracks, startIndex = 0) {
@@ -136,4 +149,23 @@ export async function nativeShowMiniPlayer() {
 export async function nativeHideMiniPlayer() {
   const plugin = getPlugin();
   return plugin ? plugin.hideMiniPlayer() : null;
+}
+
+export async function nativeImportLocalAudio() {
+  const plugin = getPlugin();
+  if (!plugin || typeof plugin.importLocalAudio !== "function") {
+    throw new Error("Native audio picker is unavailable on this platform.");
+  }
+  return plugin.importLocalAudio();
+}
+
+export async function nativeReleaseLocalAudioPermission(uri) {
+  const plugin = getPlugin();
+  if (!plugin || typeof plugin.releaseLocalAudioPermission !== "function") return null;
+  if (typeof uri !== "string" || !uri.startsWith("content://")) return null;
+  try {
+    return await plugin.releaseLocalAudioPermission({ uri });
+  } catch {
+    return null;
+  }
 }

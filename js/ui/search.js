@@ -152,7 +152,79 @@ function buildHistoryRow(item, query) {
   return row;
 }
 
-function renderDropdown(query, remoteSuggestions = null) {
+const DEFAULT_TRENDING_QUERIES = [
+  "Anirudh hits",
+  "A.R. Rahman",
+  "Tamil melody",
+  "Yuvan songs",
+  "Tamil BGM",
+  "Latest Tamil",
+  "Mass kuthu",
+  "Sid Sriram"
+];
+let cachedTrendingQueries = DEFAULT_TRENDING_QUERIES;
+let searchRelatedAbort = null;
+
+function buildTrendingChipsSection() {
+  const wrap = el("div", "search-trending-wrap");
+  wrap.append(el("div", "search-dropdown-header", "Trending searches"));
+  const row = el("div", "search-trending-chips");
+  for (const q of cachedTrendingQueries.slice(0, 8)) {
+    const chip = el("button", "search-trend-chip", q);
+    chip.type = "button";
+    chip.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      inputEl.value = q;
+      closeSearchDropdown();
+      onRunSearch(q);
+    });
+    row.append(chip);
+  }
+  wrap.append(row);
+  return wrap;
+}
+
+function buildSuggestionRow(item, trimmed) {
+  const row = el("div", "search-suggest-row");
+  const btn = el("button", "search-suggest-item");
+  btn.type = "button";
+  btn.setAttribute("role", "option");
+  btn.setAttribute("aria-selected", "false");
+  const icon = item.type === "artist" ? ICONS.artists : item.type === "track" ? ICONS.music : ICONS.search;
+  const textSpan = el("span", "suggest-text");
+  appendHighlightedText(textSpan, item.text, trimmed);
+  btn.append(svgIcon(icon, 16), textSpan);
+  if (item.type === "track" && item.artist) {
+    btn.append(el("span", "suggest-meta", item.artist));
+  }
+  btn.addEventListener("click", () => {
+    inputEl.value = item.text;
+    closeSearchDropdown();
+    onRunSearch(item.text);
+  });
+
+  // Corner fill-arrow button (YouTube style: populate input without submitting)
+  const fillBtn = el("button", "suggest-fill-btn");
+  fillBtn.type = "button";
+  fillBtn.setAttribute("aria-label", `Insert "${item.text}" into search box`);
+  fillBtn.title = "Insert into search box";
+  fillBtn.append(svgIcon(ICONS.fillArrow, 15));
+  fillBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    inputEl.value = item.text;
+    inputEl.focus();
+    renderDropdown(item.text, null);
+    fetchSuggestionsDebounced(item.text);
+  });
+
+  row.append(btn, fillBtn);
+  return row;
+}
+
+function renderDropdown(query, remoteSuggestions = null, trendingQueries = null) {
+  if (Array.isArray(trendingQueries) && trendingQueries.length) {
+    cachedTrendingQueries = trendingQueries;
+  }
   dropdownEl.replaceChildren();
   renderedOptions = [];
   activeIndex = -1;
@@ -188,7 +260,7 @@ function renderDropdown(query, remoteSuggestions = null) {
   }
   if (Array.isArray(remoteSuggestions)) {
     for (const r of remoteSuggestions) {
-      if (r.type === "history" || r.type === "query") {
+      if (r.type === "history") {
         const k = String(r.text || "").toLocaleLowerCase();
         if (!k || seenHistory.has(k)) continue;
         seenHistory.add(k);
@@ -199,45 +271,34 @@ function renderDropdown(query, remoteSuggestions = null) {
 
   if (historyItems.length) {
     dropdownEl.append(buildHistoryHeader());
-    for (const item of historyItems.slice(0, 6)) {
+    for (const item of historyItems.slice(0, trimmed ? 4 : 6)) {
       dropdownEl.append(buildHistoryRow(item, trimmed));
       renderedOptions.push({ type: "history", text: item.query });
     }
   }
 
-  // Add non-history remote track / artist suggestions
+  // Trending Search chips when input is empty
+  if (!trimmed) {
+    dropdownEl.append(buildTrendingChipsSection());
+  }
+
+  // Live query / dictionary / track / artist suggestions (with fill-arrow button)
   const otherItems = Array.isArray(remoteSuggestions)
-    ? remoteSuggestions.filter((r) => r.type === "track" || r.type === "artist")
+    ? remoteSuggestions.filter((r) => r.type === "query" || r.type === "track" || r.type === "artist")
     : [];
 
+  const seenOther = new Set(seenHistory);
   for (const item of otherItems) {
     if (renderedOptions.length >= 10) break;
-    const btn = el("button", "search-suggest-item");
-    btn.type = "button";
-    btn.setAttribute("role", "option");
-    btn.setAttribute("aria-selected", "false");
-    const icon = item.type === "artist" ? ICONS.artists : ICONS.music;
-    const textSpan = el("span", "suggest-text");
-    appendHighlightedText(textSpan, item.text, trimmed);
-    btn.append(svgIcon(icon, 16), textSpan);
-    if (item.type === "track" && item.artist) {
-      btn.append(el("span", "suggest-meta", item.artist));
-    }
-    btn.addEventListener("click", () => {
-      inputEl.value = item.text;
-      closeSearchDropdown();
-      onRunSearch(item.text);
-    });
-    dropdownEl.append(btn);
+    const k = String(item.text || "").toLocaleLowerCase();
+    if (!k || seenOther.has(k)) continue;
+    seenOther.add(k);
+    dropdownEl.append(buildSuggestionRow(item, trimmed));
     renderedOptions.push(item);
   }
 
-  if (!renderedOptions.length) {
-    dropdownEl.append(el(
-      "p",
-      "search-dropdown-empty",
-      trimmed ? `Press Enter to search for "${trimmed}"` : "Search Tamil songs, artists, or paste a YouTube link."
-    ));
+  if (!renderedOptions.length && trimmed) {
+    dropdownEl.append(el("p", "search-dropdown-empty", `Press Enter to search for "${trimmed}"`));
   }
 
   dropdownEl.hidden = false;
@@ -253,12 +314,12 @@ const fetchSuggestionsDebounced = debounce(async (query) => {
   try {
     const res = await api.suggest(trimmed, { signal: controller.signal });
     if (controller.signal.aborted || inputEl.value.trim() !== trimmed) return;
-    renderDropdown(trimmed, res.suggestions || []);
+    renderDropdown(trimmed, res.suggestions || [], res.trendingQueries || null);
   } catch (err) {
     if (err.name === "AbortError") return;
     // Keep instant local history results visible if backend suggest fails
   }
-}, 150);
+}, 200);
 
 export function handleSearchSubmission(rawValue) {
   const value = String(rawValue || "").trim();
@@ -280,10 +341,14 @@ export function handleSearchSubmission(rawValue) {
 export async function runSearchQuery(query, source = state.searchSource) {
   const trimmed = String(query || "").trim();
   if (!trimmed) return;
+  if (searchRelatedAbort) searchRelatedAbort.abort();
   state.searchQuery = trimmed;
   state.searchSource = source;
   state.view = "search";
   state.searchLoading = true;
+  state.searchRelatedTracks = [];
+  state.searchRelatedLoading = false;
+  state.searchRelatedFor = null;
   state.searchError = "";
   emit("view");
   emit("search");
@@ -301,6 +366,29 @@ export async function runSearchQuery(query, source = state.searchSource) {
       }).catch(() => {});
     }
     emit("search");
+
+    // Fetch Related & Suggested Songs based on the top result (non-blocking)
+    const topTrack = state.searchResults[0];
+    if (topTrack && topTrack.source !== "local") {
+      const controller = new AbortController();
+      searchRelatedAbort = controller;
+      state.searchRelatedFor = topTrack;
+      state.searchRelatedLoading = true;
+      emit("search");
+      const excludeIds = state.searchResults.slice(0, 20).map((t) => t.id);
+      api.related(topTrack, 12, { excludeIds, signal: controller.signal })
+        .then((rel) => {
+          if (controller.signal.aborted || state.searchQuery !== trimmed) return;
+          state.searchRelatedTracks = (rel.related || []).map(normalizeTrack).filter(Boolean);
+          state.searchRelatedLoading = false;
+          emit("search");
+        })
+        .catch(() => {
+          if (controller.signal.aborted || state.searchQuery !== trimmed) return;
+          state.searchRelatedLoading = false;
+          emit("search");
+        });
+    }
   } catch (err) {
     state.searchResults = [];
     state.searchProviders = null;
